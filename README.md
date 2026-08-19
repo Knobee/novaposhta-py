@@ -1,0 +1,235 @@
+# novaposhta-py
+
+A Nova Poshta (Нова Пошта) API client for Python. **Standard library only** — no
+`requests`, no `pip install` of anything, no virtualenv required. It works on a
+box with no access to PyPI.
+
+Ships as both a library and a `np` command line tool.
+
+## Install
+
+```bash
+git clone git@github.com:Knobee/novaposhta-py.git
+cd novaposhta-py
+pip install -e .
+```
+
+Or skip the install entirely and set `PYTHONPATH=src`.
+
+## Credentials
+
+The key never goes on the command line and never gets written to a file by this
+tool.
+
+| Purpose | Environment variable | Fallback |
+|---|---|---|
+| API key (required) | `NOVAPOSHTA_API_KEY` or `NP_API_KEY` | a `.env` file |
+| Account phone (optional) | `NOVAPOSHTA_PHONE` or `NP_PHONE` | a `.env` file |
+
+Copy `example.env` to `.env` and fill it in. `.env` is git-ignored. Find the key
+in the Nova Poshta business cabinet under **Налаштування → Безпека → API**.
+
+The phone unlocks full tracking detail on parcels that are not yours.
+
+## Command line
+
+```bash
+np incoming                   # parcels on their way to you
+np incoming --waiting         # only those ready for pickup
+np outgoing --days 30         # what you sent in the last 30 days
+np parcels --json             # both directions, raw JSON
+
+np track 20450000000002
+np track 20450000000002 380971234567     # phone unlocks full detail
+
+np cities Харків
+np warehouses Львів --limit 10
+np price <fromRef> <toRef> 1 500
+
+np probe                      # what is my key authorised for?
+np probe --anon               # compare against an empty key
+np call Address getCities '{"Page":"1","Limit":"5"}'
+np cache
+```
+
+`np --help` lists every command.
+
+## Library
+
+```python
+from novaposhta import NovaPoshtaClient
+
+client = NovaPoshtaClient()        # key from the environment or a .env file
+
+for parcel in client.internet_document.incoming():
+    print(parcel["Number"], parcel["TrackingStatusName"])
+
+ref, name, alternatives = client.address.city_ref("Львів")
+for warehouse in client.address.warehouses(ref)[:5]:
+    print(warehouse["Description"])
+
+quote = client.internet_document.price(
+    city_sender=KYIV_CITY_REF, city_recipient=LVIV_CITY_REF,
+    weight=1, cost=500)
+print(quote[0]["Cost"])
+```
+
+Namespaces: `client.common`, `client.address`, `client.tracking`,
+`client.internet_document`, `client.counterparty`,
+`client.additional_service`.
+
+For anything not wrapped, use the escape hatch:
+
+```python
+client.call("Address", "getCities", {"Page": "1"})   # full envelope
+client.rows("Address", "getCities", {"Page": "1"})   # just the rows
+client.paged("Address", "getCities")                 # every page
+```
+
+## What bites people about this API
+
+These are the reasons the client is shaped the way it is. Every one was
+confirmed against the live endpoint.
+
+**Failures return HTTP 200.** A bad call comes back `200 OK` with
+`"success": false` and a populated `errors[]`. The client checks `success` and
+raises `ApiError`. It never trusts the status code.
+
+**Auth failure is a string, not a 401.** A missing or invalid key surfaces as
+`"User is undefined"` inside `errors[]`. `ApiError.is_auth_failure` detects it.
+
+**Success can still carry warnings, because the API coerces bad input.** Send
+`"CargoType": "Cargo"` with a 1 kg parcel and you get success plus
+`"CargoType is changed to Parcel"`. You just priced a shipment class you did not
+ask for. The client prints every warning to stderr, so a piped stdout stays
+clean.
+
+**Type strictness differs between methods.** `Address.getCities` rejects an
+integer `Page` with `"Page is invalid format"`. `Address.getSettlements` accepts
+one. The client sends every `methodProperties` value as a string.
+
+**Pagination totals live in `info.totalCount`,** not in `data`. `data` only
+holds the current page.
+
+**There are three response shapes.** Most methods return a flat `data[]`.
+`searchSettlements` and `searchSettlementStreets` nest as `data[0].Addresses[]`
+with `data[0].TotalCount`. `getIncomingDocumentsByPhone` nests as
+`data[0].result[]`. `extract_records()` handles all three.
+
+**Everything is keyed on `Ref` UUIDs, not names.** The usual flow is
+`search_settlements` → city Ref → `warehouses` → warehouse Ref → `price` →
+`save`. A settlement Ref lives in a different namespace from a city Ref.
+
+## Listing parcels addressed to you
+
+This is the part the official method table does not make obvious.
+
+`InternetDocument.getDocumentList` is scoped to **the key**. It lists what your
+account *created*, so it never shows a parcel someone else sent you.
+
+`InternetDocument.getIncomingDocumentsByPhone` is scoped to **the phone on the
+account**. It is the only way to enumerate parcels addressed to you. You pass no
+phone parameter — Nova Poshta reads it from the account behind the key. Rows
+carry `TypeOfDocument`, either `Incoming` or `Outgoing`.
+
+```python
+client.internet_document.incoming()               # addressed to you
+client.internet_document.outgoing()               # sent by you
+client.internet_document.parcels()                # both
+client.internet_document.incoming(waiting=True)   # at the warehouse, ready
+```
+
+`waiting=True` keeps `TrackingStatusCode` 7 and 8, which mean the parcel sits at
+the warehouse and waits for pickup.
+
+The two lists are **not** supersets of each other. A waybill created through the
+API can appear in `getDocumentList` and not in the phone-scoped list.
+
+Credit: the `getIncomingDocumentsByPhone` approach comes from
+[krasnoukhov/homeassistant-nova-poshta](https://github.com/krasnoukhov/homeassistant-nova-poshta),
+which uses the same method to drive per-warehouse Home Assistant sensors.
+
+## Caching and rate limits
+
+Nova Poshta rate-limits repeated full-directory pulls, and the directories are
+large. Sizes as of 2026-08-19:
+
+| Directory | Rows |
+|---|---|
+| `Address.getSettlements` | 26,774 |
+| `Address.getCities` | 11,134 |
+| `Address.getWarehouses` | 53,781 |
+| `Common.getMessageCodeText` | 4,037 |
+| `Address.getAreas` | 25 |
+
+The client caches these to `~/.cache/novaposhta/` for 24 hours. A cold
+`np cities` costs 12 requests and about 10 seconds. Every later call answers from
+disk in under 0.2 seconds. The API key never enters a cache filename.
+
+Requests page at `Limit=1000` with a 0.3 second pause between pages. Failures
+retry twice with exponential backoff, and only on HTTP 429, 500, 502, 503, and
+504. There is no retry loop that could hammer the endpoint.
+
+`Common.getMessageCodeText` is the dictionary that turns any `errorCode` or
+`warningCode` into readable text. The client fetches it once and decodes locally:
+
+```bash
+np codes 20000900767
+# 20000900767: CityRef is not specified
+```
+
+## Mutating calls
+
+Every mutating method goes through `np mutate`, which prints the request body
+for review and refuses to send without `--yes-create`. The key is masked in the
+printout.
+
+```bash
+np mutate InternetDocument save '{...}'               # dry run, exit 2
+np mutate InternetDocument save '{...}' --yes-create  # actually sends
+```
+
+`InternetDocument.save` creates a real ТТН. It is billable and awkward to
+reverse.
+
+**The mutating methods are unverified.** Their parameter requirements come from
+other client libraries, not from live testing. Check them against the official
+docs before you rely on them.
+
+## Corrections to the commonly-copied method list
+
+Confirmed against the live endpoint on 2026-08-19:
+
+- `Common.getTypesOfAlternativePayers` **does not exist**. The endpoint routes it
+  to `CommonGeneral_getTypesOfAlternativePayers` and reports it as not found.
+- `Address.findNearestWarehouse` wants `SearchStringArray`, **not** `CityRef`.
+  Several client libraries document this wrongly.
+- `Counterparty.getCounterpartyByEDRPOU` is **not** account-scoped. It answers
+  with an empty key.
+- `InternetDocument.getDocumentList` caps any date window at three months.
+- `InternetDocument.getDocumentsEW` exists but rejects an API key with
+  `"Token incorrect"`. It wants a business-cabinet token.
+- `Limit` is not capped at 150 or 200. It accepts at least 1000.
+
+## Probe
+
+`np probe` walks every read-only method and reports OK, FAIL, or SKIP per
+method. It shows what your key can actually reach.
+
+`np probe --anon` runs the same walk with an empty key. Compare the two. The
+methods that fail with `"User is undefined"` on an empty key and pass with yours
+are exactly your account-scoped ones: `Counterparty.*`,
+`InternetDocument.getDocumentList`, `ScanSheet.*`, and the `AdditionalService`
+order lists.
+
+## Tests
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+30 tests, all offline. Nothing in the suite touches the network.
+
+## Licence
+
+MIT.
