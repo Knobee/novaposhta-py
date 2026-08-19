@@ -14,7 +14,37 @@ cd novaposhta-py
 pip install -e .
 ```
 
-Or skip the install entirely and set `PYTHONPATH=src`.
+On Debian and Ubuntu, PEP 668 blocks a `pip install` into the system Python.
+Pick one of these instead.
+
+**A launcher on `PATH`, with no install at all.** This is the lightest option
+and it changes nothing system-wide.
+
+```bash
+mkdir -p ~/.local/bin
+cat > ~/.local/bin/np <<'SH'
+#!/bin/sh
+NP_HOME="${NP_HOME:-$HOME/novaposhta-py}"
+PYTHONPATH="$NP_HOME/src${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m novaposhta.cli "$@"
+SH
+chmod +x ~/.local/bin/np
+```
+
+**A virtualenv**, if you want a real `pip install`:
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e .
+.venv/bin/np incoming
+```
+
+**No install, one command:**
+
+```bash
+PYTHONPATH=src python3 -m novaposhta.cli incoming
+```
+
+There are no dependencies to install either way. The package needs only the
+standard library.
 
 ## Credentials
 
