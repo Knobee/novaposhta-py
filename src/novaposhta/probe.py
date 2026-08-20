@@ -43,6 +43,11 @@ def build_plan(client):
     date_to = today.strftime(DATE_FORMAT)
 
     area_ref = _try_first_ref(client, "Address", "getAreas", {})
+    # getSettlementCountryRegion needs a SETTLEMENT-namespace Area Ref. A Ref
+    # from Address.getAreas returns success with zero rows and no error, so the
+    # probe used to pass while proving nothing.
+    settlement_area_ref = _try_first_ref(
+        client, "AddressGeneral", "getSettlementAreas", {})
     counterparty_ref = _try_first_ref(
         client, "Counterparty", "getCounterparties",
         {"CounterpartyProperty": "Sender", "Page": "1"})
@@ -79,8 +84,8 @@ def build_plan(client):
 
     add("AddressGeneral", "getSettlementAreas", {"Page": "1", "Limit": "5"})
     add("AddressGeneral", "getSettlementCountryRegion",
-        {"AreaRef": area_ref} if area_ref else {},
-        skip=None if area_ref else "no AreaRef available")
+        {"AreaRef": settlement_area_ref} if settlement_area_ref else {},
+        skip=None if settlement_area_ref else "no settlement AreaRef available")
     add("AddressGeneral", "searchSettlements", {"CityName": "Київ", "Limit": "5"})
 
     add("TrackingDocument", "getStatusDocuments",

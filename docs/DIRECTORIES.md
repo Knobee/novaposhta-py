@@ -16,6 +16,8 @@ Everything is keyed on `Ref` UUIDs, not names. Names collide constantly.
 | Directory | Method | Rows | Fields | Coordinates | Cache file |
 |---|---|---:|---:|:---:|---|
 | Settlements | `Address.getSettlements` | 26,774 | 34 | **yes** | `settlements.json` |
+| Regions (raions) | `AddressGeneral.getSettlementCountryRegion` | 630 | 4 | via centre | not cached by default |
+| Settlement areas | `AddressGeneral.getSettlementAreas` | 25 | 4 | no | not cached by default |
 | Cities | `Address.getCities` | 11,134 | 20 | no | `cities.json` |
 | Streets | `Address.getStreet` | per city | 4 | no | `streets-<name>-<hash>.json` |
 | Warehouses | `Address.getWarehouses` | per city | 55 | **yes** | `warehouses-<hash>.json` |
@@ -347,6 +349,69 @@ through a power cut.
 
 ---
 
+## The region (raion) hierarchy — 630 rows
+
+There **is** an official raion directory. It sits in the `AddressGeneral`
+namespace, and it needs a **settlement**-namespace Area Ref.
+
+```python
+areas   = client.rows("AddressGeneral", "getSettlementAreas", {})          # 25
+regions = client.rows("AddressGeneral", "getSettlementCountryRegion",
+                      {"AreaRef": areas[0]["Ref"]})
+```
+
+Passing a `getAreas` Ref here returns `success: true` with **zero rows**, and no
+error. That is the wrong namespace, and it is silent. Use
+`getSettlementAreas`.
+
+### `AddressGeneral.getSettlementAreas` — 25 rows
+
+| Field | Example |
+|---|---|
+| `Ref` | `dcaad3d6-4b33-11e4-…`, settlement namespace |
+| `Description` | `АРК` |
+| `RegionType` | `область` |
+| `AreasCenter` | settlement Ref of the oblast capital |
+
+These Refs match `settlements.Area` exactly. `getAreas` Refs do not.
+
+### `AddressGeneral.getSettlementCountryRegion` — 630 rows across the 25 areas
+
+| Field | Example |
+|---|---|
+| `Ref` | `e4ae8c26-4b33-11e4-…` |
+| `Description` | `Балаклійський` |
+| `RegionType` | `район`, `міська рада`, `Міська територіальна гром` |
+| `AreasCenter` | settlement Ref of the region centre |
+
+| `RegionType` | Count |
+|---|---:|
+| район | 513 |
+| міська рада | 116 |
+| Міська територіальна гром | 1 |
+
+**`RegionType` solves the level mixing.** `settlements.RegionsDescription` puts
+raions and city councils in one field, so Kharkiv oblast shows both
+`Лозівський` and `Лозівська`. This directory labels them: 27 район and 3
+міська рада for that oblast.
+
+**Every `settlements.Region` Ref appears here.** All 556 of them, with zero
+orphans. The directory holds 630, so 74 regions have no settlements. Those are
+Crimea and occupied areas.
+
+**Crimea is present here.** 23 regions under `АРК`, although no Crimean
+settlement exists in `getSettlements`.
+
+**`AreasCenter` gives a region a point.** 563 of the 630 values resolve to a
+settlement Ref, and that settlement carries coordinates.
+
+```
+Балаклійський   район   centre = Балаклія
+Барський        район   centre = Бар  (49.07494, 27.68313)
+```
+
+---
+
 ## `Address.getAreas` — 25 rows, 4 fields
 
 | Field | Example |
@@ -419,7 +484,9 @@ crosswalk.
 
 **`RegionsDescription` mixes two levels.** Kharkiv oblast shows both
 `Лозівський`, a raion, and `Лозівська`, a city council. That is the old KOATUU
-level-2 layout, where cities of oblast significance sit beside raions.
+level-2 layout, where cities of oblast significance sit beside raions. Join on
+`Region` against `AddressGeneral.getSettlementCountryRegion` to get the
+`RegionType` that tells the two apart.
 
 **`IndexCOATSU1` is legacy KOATUU, not KATOTTG.** All 26,774 codes are 9 or 10
 digits and none begin with `UA`. Ukraine replaced KOATUU with KATOTTG in 2021.
