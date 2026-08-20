@@ -11,7 +11,13 @@ import urllib.error
 import urllib.request
 
 from .cache import DEFAULT_CACHE_DIR, DEFAULT_TTL_SECONDS, DirectoryCache
-from .credentials import redact, resolve_api_key, resolve_phone
+from .credentials import (
+    redact,
+    resolve_api_key,
+    resolve_cache_dir,
+    resolve_cache_ttl_hours,
+    resolve_phone,
+)
 from .errors import ApiError, ConfigError, NetworkError
 
 API_URL = "https://api.novaposhta.ua/v2.0/json/"
@@ -78,7 +84,7 @@ class NovaPoshtaClient:
     """
 
     def __init__(self, api_key=None, phone=None, env_paths=None,
-                 cache_dir=DEFAULT_CACHE_DIR, cache_ttl=DEFAULT_TTL_SECONDS,
+                 cache_dir=None, cache_ttl=None,
                  timeout=REQUEST_TIMEOUT, page_limit=PAGE_LIMIT,
                  page_delay=PAGE_DELAY_SECONDS, retries=RETRY_ATTEMPTS,
                  warning_handler=None, url=API_URL, opener=None):
@@ -89,7 +95,18 @@ class NovaPoshtaClient:
         self.page_limit = page_limit
         self.page_delay = page_delay
         self.retries = retries
+        # An explicit argument wins. Otherwise read the environment or a
+        # .env file, and fall back to the package default.
+        if cache_dir is None:
+            cache_dir = resolve_cache_dir(env_paths, DEFAULT_CACHE_DIR)
+        if cache_ttl is None:
+            hours = resolve_cache_ttl_hours(env_paths)
+            cache_ttl = (hours * 3600) if hours else DEFAULT_TTL_SECONDS
         self.cache = DirectoryCache(cache_dir, cache_ttl)
+        # Derived views are built in memory from the cached directories, not
+        # stored. A stored derivative would need its own staleness rule
+        # against two inputs, and it rebuilds in under a second.
+        self._derived = {}
         self.warning_handler = (
             warning_handler if warning_handler is not None else _default_warning_handler
         )
@@ -227,14 +244,21 @@ class NovaPoshtaClient:
             time.sleep(self.page_delay)
 
     def cached_directory(self, name, model, method, properties=None,
-                         refresh=False, on_page=None):
-        """Return a full directory, from disk when the cache is fresh."""
+                         refresh=False, on_page=None, paged=True):
+        """Return a full directory, from disk when the cache is fresh.
+
+        Set paged=False for a method that returns everything in one response
+        and rejects or ignores Page and Limit.
+        """
         key_parts = properties or None
         if not refresh:
             rows = self.cache.load(name, key_parts)
             if rows is not None:
                 return rows
-        rows = self.paged(model, method, properties, on_page=on_page)
+        if paged:
+            rows = self.paged(model, method, properties, on_page=on_page)
+        else:
+            rows = self.rows(model, method, properties, quiet=True)
         self.cache.store(name, rows, key_parts)
         return rows
 
@@ -265,6 +289,18 @@ class NovaPoshtaClient:
     def internet_document(self):
         from .models import InternetDocument
         return self._namespace(InternetDocument)
+
+    @property
+    def address_general(self):
+        from .models import AddressGeneral
+        return self._namespace(AddressGeneral)
+
+    @property
+    def geo(self):
+        from .geo import GeoIndex
+        if "GeoIndex" not in self._namespaces:
+            self._namespaces["GeoIndex"] = GeoIndex(self)
+        return self._namespaces["GeoIndex"]
 
     @property
     def counterparty(self):

@@ -6,6 +6,12 @@
     for parcel in client.internet_document.incoming():
         print(parcel["Number"], parcel["TrackingStatusName"])
 
+There is also a derived layer over the cached directories, which needs no
+network at all once the cache is warm:
+
+    for km, place in client.geo.nearest(49.9935, 36.2304, limit=3):
+        print(km, place["name"], place["raion"], place["raion_type"])
+
 The API has one endpoint and one request shape. Three details bite newcomers.
 A failed call still returns HTTP 200, so check success and never the status
 code. A successful call can still carry warnings, because the API coerces bad
@@ -15,7 +21,14 @@ client sends every methodProperties value as a string.
 
 from .cache import DirectoryCache
 from .client import NovaPoshtaClient, extract_records, stringify
-from .credentials import redact, resolve_api_key, resolve_phone
+from .geo import GeoIndex, haversine_km
+from .credentials import (
+    redact,
+    resolve_api_key,
+    resolve_cache_dir,
+    resolve_cache_ttl_hours,
+    resolve_phone,
+)
 from .errors import ApiError, ConfigError, NetworkError, NovaPoshtaError
 from .models import (
     KHARKIV_CITY_REF,
@@ -33,6 +46,8 @@ __version__ = "1.0.0"
 __all__ = [
     "NovaPoshtaClient",
     "DirectoryCache",
+    "GeoIndex",
+    "haversine_km",
     "NovaPoshtaError",
     "ApiError",
     "ConfigError",
@@ -44,6 +59,8 @@ __all__ = [
     "redact",
     "resolve_api_key",
     "resolve_phone",
+    "resolve_cache_dir",
+    "resolve_cache_ttl_hours",
     "KYIV_CITY_REF",
     "KHARKIV_CITY_REF",
     "LVIV_CITY_REF",

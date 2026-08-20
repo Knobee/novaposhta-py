@@ -55,6 +55,8 @@ tool.
 |---|---|---|
 | API key (required) | `NOVAPOSHTA_API_KEY` or `NP_API_KEY` | a `.env` file |
 | Account phone (optional) | `NOVAPOSHTA_PHONE` or `NP_PHONE` | a `.env` file |
+| Cache directory (optional) | `NOVAPOSHTA_CACHE_DIR` or `NP_CACHE_DIR` | `~/.cache/novaposhta` |
+| Cache lifetime in hours (optional) | `NOVAPOSHTA_CACHE_TTL_HOURS` or `NP_CACHE_TTL_HOURS` | 24 |
 
 Copy `example.env` to `.env` and fill it in. `.env` is git-ignored. Find the key
 in the Nova Poshta business cabinet under **Налаштування → Безпека → API**.
@@ -115,6 +117,74 @@ client.call("Address", "getCities", {"Page": "1"})   # full envelope
 client.rows("Address", "getCities", {"Page": "1"})   # just the rows
 client.paged("Address", "getCities")                 # every page
 ```
+
+## Derived layer: regions, joined records, and local geo
+
+Beyond the raw API, the client builds three things from the cached directories.
+None of them need the network once the cache is warm.
+
+### The raion directory
+
+```python
+client.address_general.settlement_areas()          # 25 oblasts, includes АРК
+client.address_general.regions()                   # 630 raions and councils
+client.address_general.find_regions("Лозів", oblast="Харківська")
+```
+
+Each region carries `RegionType`, which separates a `район` from a
+`міська рада`. That matters, because `settlements.RegionsDescription` mixes
+both in one field — Kharkiv oblast shows `Лозівський` and `Лозівська` side by
+side.
+
+`getSettlementCountryRegion` accepts only a **settlement**-namespace Area Ref.
+A Ref from `Address.getAreas` returns `success: true` with zero rows and no
+error. The client refuses that Ref with a message naming the right method,
+rather than hand back a silent empty list.
+
+### One joined record per settlement
+
+```python
+for place in client.address.joined_settlements():
+    print(place["name"], place["raion"], place["raion_type"], place["latitude"])
+```
+
+```python
+{"ref", "name", "name_ru", "name_latin", "type",
+ "oblast", "oblast_ref", "raion", "raion_ref", "raion_type",
+ "latitude", "longitude", "koatuu", "postal_index",
+ "has_warehouse", "address_delivery"}
+```
+
+Coordinates are floats. Flags are booleans. The view is built in memory and
+never written to disk, because a stored derivative would need its own
+staleness rule against two inputs. It rebuilds from cache in under a second
+and memoizes on the client.
+
+### Local geo
+
+Nova Poshta gives every settlement a coordinate but has **no reverse
+geocode** — `findNearestWarehouse` takes text, not a point. So point-to-place
+lookup runs locally, over a coarse grid.
+
+```python
+client.geo.nearest(49.9935, 36.2304, limit=3)      # (km, record) pairs
+client.geo.within(49.9935, 36.2304, km=25)
+client.geo.nearest_with_warehouse(49.20, 35.10)
+client.geo.distance((50.45, 30.52), (49.99, 36.23))
+client.geo.in_oblast(49.9935, 36.2304)             # 'Харківська'
+client.geo.in_raion(50.10, 36.60)                  # ('Вовчанський', 'район')
+```
+
+Measured on the real directory: 26,773 points indexed in 0.31 s, then about
+**0.10 ms per lookup**. A test asserts the grid returns exactly what a
+brute-force scan returns.
+
+`in_oblast` and `in_raion` read the nearest settlement. They are labels, not
+boundary tests. Near an oblast border they can name the neighbour.
+
+**Cold cost.** The geo index needs both the settlement and the region
+directories, so a first call fetches about 52 requests and takes roughly 40
+seconds. Both then cache for 24 hours.
 
 ## Directory field reference
 
@@ -205,7 +275,9 @@ large. Sizes as of 2026-08-19:
 | `Common.getMessageCodeText` | 4,037 |
 | `Address.getAreas` | 25 |
 
-The client caches these to `~/.cache/novaposhta/` for 24 hours. A cold
+The client caches these for 24 hours, to `~/.cache/novaposhta/` or wherever
+`NP_CACHE_DIR` points. They are plain JSON files, not a database, and they
+total about 15 MB. An explicit `cache_dir=` argument beats the environment. A cold
 `np cities` costs 12 requests and about 10 seconds. Every later call answers from
 disk in under 0.2 seconds. The API key never enters a cache filename.
 

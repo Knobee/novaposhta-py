@@ -5,6 +5,8 @@ import re
 
 API_KEY_NAMES = ("NOVAPOSHTA_API_KEY", "NP_API_KEY")
 PHONE_NAMES = ("NOVAPOSHTA_PHONE", "NP_PHONE")
+CACHE_DIR_NAMES = ("NOVAPOSHTA_CACHE_DIR", "NP_CACHE_DIR")
+CACHE_TTL_NAMES = ("NOVAPOSHTA_CACHE_TTL_HOURS", "NP_CACHE_TTL_HOURS")
 
 DEFAULT_ENV_PATHS = (
     "~/.novaposhta.env",
@@ -60,6 +62,28 @@ def resolve_api_key(env_paths=None):
 def resolve_phone(env_paths=None):
     """Return the account phone. It is optional."""
     return _lookup(PHONE_NAMES, env_paths)
+
+
+def resolve_cache_dir(env_paths=None, default=None):
+    """Return where the directory cache lives.
+
+    The directories are large — about 15 MB — so a deployment may want them
+    on a different volume, or shared between processes.
+    """
+    value = _lookup(CACHE_DIR_NAMES, env_paths)
+    return os.path.expanduser(value) if value else default
+
+
+def resolve_cache_ttl_hours(env_paths=None, default=None):
+    """Return the cache lifetime in hours, or the default when unset."""
+    value = _lookup(CACHE_TTL_NAMES, env_paths)
+    if not value:
+        return default
+    try:
+        hours = float(value)
+    except ValueError:
+        return default
+    return hours if hours > 0 else default
 
 
 def redact(text):

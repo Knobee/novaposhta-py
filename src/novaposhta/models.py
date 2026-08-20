@@ -5,6 +5,7 @@ search_settlements -> city Ref -> warehouses -> warehouse Ref -> price -> save.
 """
 
 import re
+import time
 from datetime import date, timedelta
 
 DATE_FORMAT = "%d.%m.%Y"
@@ -202,6 +203,57 @@ class Address(_Namespace):
             return None, None, []
         return partial[0].get("Ref"), describe(partial[0]), partial[1:]
 
+    def joined_settlements(self, refresh=False, on_page=None):
+        """Settlements with region and oblast resolved into one record.
+
+        A consumer otherwise has to join three directories by hand, parse the
+        coordinate strings, and still cannot tell a район from a міська рада,
+        because RegionsDescription mixes both.
+
+        Each record is a plain dict, so it serializes without help:
+
+            {"ref", "name", "name_ru", "name_latin", "type",
+             "oblast", "oblast_ref", "raion", "raion_ref", "raion_type",
+             "latitude", "longitude", "koatuu", "postal_index",
+             "has_warehouse", "address_delivery"}
+
+        Coordinates are floats, or None when the row carries none.
+
+        This view is built in memory and never stored. A stored derivative
+        would need its own staleness rule against two inputs, and it rebuilds
+        from cache in under a second. The result memoizes on the client, so a
+        long-lived process pays once.
+        """
+        if not refresh and "joined_settlements" in self.client._derived:
+            return self.client._derived["joined_settlements"]
+
+        regions = self.client.address_general.region_map(refresh=refresh)
+        records = []
+        for row in self.settlements(refresh=refresh, on_page=on_page):
+            region = regions.get(row.get("Region")) or {}
+            records.append({
+                "ref": row.get("Ref"),
+                "name": row.get("Description"),
+                "name_ru": row.get("DescriptionRu"),
+                "name_latin": row.get("DescriptionTranslit"),
+                "type": row.get("SettlementTypeDescription"),
+                "oblast": row.get("AreaDescription"),
+                "oblast_ref": row.get("Area"),
+                "raion": row.get("RegionsDescription") or None,
+                "raion_ref": row.get("Region") or None,
+                # RegionType is the field that separates a район from a
+                # міська рада. It exists only in the region directory.
+                "raion_type": region.get("RegionType"),
+                "latitude": _to_float(row.get("Latitude")),
+                "longitude": _to_float(row.get("Longitude")),
+                "koatuu": row.get("IndexCOATSU1") or None,
+                "postal_index": row.get("Index1") or None,
+                "has_warehouse": row.get("Warehouse") == "1",
+                "address_delivery": bool(row.get("AddressDeliveryAllowed")),
+            })
+        self.client._derived["joined_settlements"] = records
+        return records
+
     def search_settlements(self, city_name, limit=50):
         """Server-side settlement search.
 
@@ -375,6 +427,107 @@ class InternetDocument(_Namespace):
         return self.parcels(**kwargs)
 
 
+class AddressGeneral(_Namespace):
+    """The settlement-namespace geography: areas and regions (raions).
+
+    This namespace is NOT interchangeable with Address. Address.getAreas and
+    AddressGeneral.getSettlementAreas describe the same 25 oblasts with two
+    completely disjoint sets of Refs. getSettlementCountryRegion accepts only
+    the settlement-namespace Ref, and a city-namespace Ref returns
+    success: true with zero rows and no error. That silent empty answer is why
+    the region directory looks absent until you use the right Ref.
+    """
+
+    model = "AddressGeneral"
+
+    def settlement_areas(self, refresh=False):
+        """The 25 oblasts in the settlement namespace.
+
+        These Refs match settlements.Area exactly. Address.getAreas Refs do
+        not. АРК is present here.
+        """
+        return self.client.cached_directory(
+            "settlement-areas", self.model, "getSettlementAreas",
+            refresh=refresh, paged=False
+        )
+
+    def settlement_area_refs(self, refresh=False):
+        """The set of valid Area Refs for get_regions."""
+        return {row.get("Ref") for row in self.settlement_areas(refresh=refresh)}
+
+    def regions(self, area_ref=None, refresh=False, on_area=None):
+        """Regions (raions) for one area, or for all 25 when area_ref is None.
+
+        Each row carries RegionType, which separates a район from a
+        міська рада. settlements.RegionsDescription mixes the two, so Kharkiv
+        oblast shows both Лозівський and Лозівська in that one field.
+
+        AreasCenter holds the settlement Ref of the region centre, so a region
+        can inherit that settlement's coordinates.
+        """
+        if area_ref is not None:
+            self._require_settlement_area_ref(area_ref)
+            rows = self.rows("getSettlementCountryRegion",
+                             {"AreaRef": area_ref}, quiet=True)
+            for row in rows:
+                row.setdefault("AreaRef", area_ref)
+            return rows
+
+        # The region directory IS raw API output, so it caches like the
+        # other directories. Only derived views skip the cache.
+        cached = None if refresh else self.client.cache.load("regions")
+        if cached is not None:
+            return cached
+
+        collected = []
+        for area in self.settlement_areas(refresh=refresh):
+            rows = self.rows("getSettlementCountryRegion",
+                             {"AreaRef": area["Ref"]}, quiet=True)
+            for row in rows:
+                row["AreaRef"] = area["Ref"]
+                row["AreaDescription"] = area.get("Description")
+            collected.extend(rows)
+            if on_area:
+                on_area(area.get("Description"), len(rows), len(collected))
+            time.sleep(self.client.page_delay)
+        self.client.cache.store("regions", collected)
+        return collected
+
+    def region_map(self, refresh=False):
+        """Return a dict of region Ref to region row.
+
+        Join it against settlements.Region. Every one of the 556 Refs that
+        settlements use appears here.
+        """
+        return {row["Ref"]: row
+                for row in self.regions(refresh=refresh) if row.get("Ref")}
+
+    def find_regions(self, name, oblast=None, region_type=None):
+        """Find regions by name. A raion name repeats across oblasts."""
+        needle = str(name).casefold()
+        matches = []
+        for row in self.regions():
+            if needle not in str(row.get("Description", "")).casefold():
+                continue
+            if oblast and row.get("AreaDescription") != oblast:
+                continue
+            if region_type and row.get("RegionType") != region_type:
+                continue
+            matches.append(row)
+        return matches
+
+    def _require_settlement_area_ref(self, area_ref):
+        """Reject a city-namespace Ref instead of returning an empty list."""
+        if area_ref in self.settlement_area_refs():
+            return
+        raise ValueError(
+            "%r is not a settlement-namespace Area Ref. "
+            "getSettlementCountryRegion accepts only Refs from "
+            "AddressGeneral.getSettlementAreas. A Ref from Address.getAreas "
+            "returns success with zero rows and no error." % (area_ref,)
+        )
+
+
 class Counterparty(_Namespace):
     """Senders and recipients on the account. All account-scoped."""
 
@@ -432,6 +585,15 @@ class AdditionalService(_Namespace):
 
     def can_redirect(self, number):
         return self.rows("checkPossibilityForRedirecting", {"Number": number})
+
+
+def _to_float(value):
+    """Parse a coordinate string. Return None when absent or zero."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number != 0.0 else None
 
 
 def _first_value(row, fields):
