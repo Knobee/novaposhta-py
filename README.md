@@ -116,6 +116,19 @@ client.rows("Address", "getCities", {"Page": "1"})   # just the rows
 client.paged("Address", "getCities")                 # every page
 ```
 
+## Directory field reference
+
+**[docs/DIRECTORIES.md](docs/DIRECTORIES.md)** documents every field in the five
+bulk directories: settlements, cities, streets, warehouses, and message codes.
+Row counts, completeness figures, enum values, name-collision statistics, and
+the Ref namespaces that do not join. Written for applications that want the
+data itself, not only parcel tracking.
+
+The short version: use `getSettlements`, not `getCities`. It carries raion,
+coordinates, Latin names, postal codes, and KOATUU codes. `getCities` carries
+none of those, and its only advantage is the city Ref that `getWarehouses` and
+`getStreet` require.
+
 ## What bites people about this API
 
 These are the reasons the client is shaped the way it is. Every one was
