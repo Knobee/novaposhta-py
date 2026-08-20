@@ -22,6 +22,7 @@ client sends every methodProperties value as a string.
 from .cache import DirectoryCache
 from .client import NovaPoshtaClient, extract_records, stringify
 from .geo import GeoIndex, haversine_km
+from .matching import SettlementMatcher, fold, fold_any, to_latin
 from .credentials import (
     redact,
     resolve_api_key,
@@ -47,6 +48,10 @@ __all__ = [
     "NovaPoshtaClient",
     "DirectoryCache",
     "GeoIndex",
+    "SettlementMatcher",
+    "fold",
+    "fold_any",
+    "to_latin",
     "haversine_km",
     "NovaPoshtaError",
     "ApiError",

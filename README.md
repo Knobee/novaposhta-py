@@ -160,6 +160,44 @@ never written to disk, because a stored derivative would need its own
 staleness rule against two inputs. It rebuilds from cache in under a second
 and memoizes on the client.
 
+### Matching a written name to a settlement
+
+A feed rarely spells a place the way Nova Poshta does.
+
+```python
+client.address.match_settlements("Pechenegs")          # -> [Печеніги]
+client.address.match_settlement("Volchansk")           # -> Вовчанськ
+client.address.match_settlements("Balakliya", oblast="Харківська")
+```
+
+| Written | Problem | Tier |
+|---|---|---|
+| `Volchansk` | Russian-derived Latin, directory ships `Vovchansk` | exact |
+| `Balakliya` | a different romanization of `Balakliia` | exact |
+| `Pechenegs` | English plural of a mistranslated town | plural |
+| `Pechenih` | truncated stem of `Pechenihy` | unique prefix |
+
+**Every rule is deterministic. There is no edit-distance matching.** An
+earlier experiment at a 0.86 similarity cutoff produced `poltava → Полтавка`,
+`sumy → Сумці`, and `chernihiv → Черняхів`. Roughly half its rescues were
+wrong, and wrong about oblast capitals. `match_settlements` returns an empty
+list rather than guess.
+
+The prefix tier answers only when exactly one place matches. `Pechen` hits
+Печеніги, Печеніжин, and Печенія, so it returns nothing. Measured across the
+directory, a 5-character prefix is ambiguous for 66% of keys and even 8
+characters for 23%.
+
+Results are ranked: a named `oblast` first, then settlement type, then how the
+match was found. Type ranking matters — without it `Poltava` answers with a
+village in Luhansk oblast ahead of the oblast capital.
+
+Pass `oblast` whenever you know it. Олександрівка appears **40 times**.
+
+Grammatical case is **not** handled. `Дергачей` and `Печенігів` are genitive
+plurals, and recovering a nominative needs language rules rather than string
+rules.
+
 ### Local geo
 
 Nova Poshta gives every settlement a coordinate but has **no reverse

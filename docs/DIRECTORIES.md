@@ -496,6 +496,12 @@ when it stops delivery there. Донецьк, Луганськ, Липці, and 
 absent from `getSettlements`, although Маріуполь and Мелітополь are present.
 Do not read absence as "this place does not exist".
 
+**Some `DescriptionTranslit` values are simply wrong.** Three settlements in
+Kharkiv oblast — Бражники, Горбані, and Заїки — ship `DescriptionTranslit`
+as `"Kharkiv"` instead of their own transliteration. A Latin lookup of
+"Kharkiv" therefore returns four places. Do not trust that field alone.
+Transliterate `Description` yourself and prefer that match.
+
 **Some names are renamed and some are not.** `Красноград` appears as
 `Берестин`, its 2024 name, while the raion is still `Красноградський`. The
 vintage is mixed.

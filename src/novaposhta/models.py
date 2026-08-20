@@ -173,6 +173,44 @@ class Address(_Namespace):
             refresh=refresh, on_page=on_page
         )
 
+    def matcher(self, refresh=False):
+        """A name index over the joined settlement view.
+
+        Built once and memoized. Use it when a written name has to reach a
+        settlement, and the writer does not spell it the way Nova Poshta
+        does.
+        """
+        if not refresh and "matcher" in self.client._derived:
+            return self.client._derived["matcher"]
+        from .matching import SettlementMatcher
+        matcher = SettlementMatcher(
+            self.joined_settlements(refresh=refresh))
+        self.client._derived["matcher"] = matcher
+        return matcher
+
+    def match_settlements(self, name, oblast=None, refresh=False, **kwargs):
+        """Find the settlements a written name could mean, best first.
+
+        Handles a Russian-derived Latin spelling, a truncated stem, an
+        English plural from a translated feed, and any romanization scheme.
+        Returns an empty list rather than guess.
+
+            client.address.match_settlements("Pechenegs")
+            # -> [ ... Печеніги ... ]
+
+        Pass `oblast` whenever the caller knows it. Names collide hard:
+        Олександрівка appears 40 times in the directory.
+        """
+        found, _tier = self.matcher(refresh=refresh).match(
+            name, oblast=oblast, **kwargs)
+        return found
+
+    def match_settlement(self, name, oblast=None, refresh=False, **kwargs):
+        """The single best settlement for a written name, or None."""
+        return self.matcher(refresh=refresh).match_one(
+            name, oblast=oblast, **kwargs)
+
+
     def find_cities(self, substring, limit=None):
         """Filter the cached city directory locally, with no request."""
         needle = str(substring).casefold()
