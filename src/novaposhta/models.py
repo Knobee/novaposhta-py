@@ -565,6 +565,83 @@ class InternetDocument(_Namespace):
                 })
         return entries
 
+    def waybill(self, city_sender, branch_sender, city_recipient, branch_recipient,
+                recipient_name, recipient_phone, weight, cost, description,
+                payer="Sender", cargo_type="Parcel", seats=1):
+        """Build the InternetDocument.save body for a branch to branch parcel.
+
+        Branches and parcel lockers are given by number in a city Ref. Looks
+        up your sender profile and contact, and a saved recipient contact with
+        that phone. Read-only: returns (body, new_contact), where new_contact
+        holds what send() must save first when no such contact exists yet.
+        Tested on a private person's account; see the README.
+        """
+        sender = self.client.rows("Counterparty", "getCounterparties",
+                                  {"CounterpartyProperty": "Sender", "Page": "1"})[0]["Ref"]
+        sender_contact = self.client.rows("Counterparty", "getCounterpartyContactPersons",
+                                          {"Ref": sender, "Page": "1"})[0]
+        recipient = self.client.rows("Counterparty", "getCounterparties",
+                                     {"CounterpartyProperty": "Recipient", "Page": "1"})[0]["Ref"]
+        phone_digits = "".join(character for character in str(recipient_phone)
+                               if character.isdigit())
+        contacts = self.client.rows("Counterparty", "getCounterpartyContactPersons",
+                                    {"Ref": recipient, "Page": "1"})
+        existing = [contact for contact in contacts
+                    if phone_digits and phone_digits in str(contact.get("Phones") or "")]
+        new_contact = None
+        if not existing:
+            last_name, _, first_name = str(recipient_name).strip().partition(" ")
+            new_contact = {"CounterpartyRef": recipient, "LastName": last_name,
+                           "FirstName": first_name or last_name, "Phone": phone_digits}
+        body = {
+            "PayerType": payer, "PaymentMethod": "Cash",
+            "DateTime": date.today().strftime(DATE_FORMAT),
+            "CargoType": cargo_type, "Weight": weight, "SeatsAmount": seats,
+            "ServiceType": "WarehouseWarehouse", "Description": description,
+            "Cost": cost,
+            "CitySender": city_sender, "Sender": sender,
+            "SenderAddress": self._branch_ref(city_sender, branch_sender),
+            "ContactSender": sender_contact["Ref"],
+            "SendersPhone": sender_contact.get("Phones") or self.client.phone,
+            "CityRecipient": city_recipient, "Recipient": recipient,
+            "RecipientAddress": self._branch_ref(city_recipient, branch_recipient),
+            "ContactRecipient": existing[0]["Ref"] if existing else None,
+            "RecipientsPhone": phone_digits,
+        }
+        return body, new_contact
+
+    def _branch_ref(self, city_ref, number):
+        # The address Refs in the parcel lists are another kind; save refuses them
+        found = self.client.rows("Address", "getWarehouses",
+                                 {"CityRef": city_ref, "WarehouseId": number})
+        if not found:
+            raise ValueError("no branch or parcel locker %s in that city" % number)
+        return found[0]["Ref"]
+
+    def send(self, body, new_contact=None):
+        """Create the waybill from waybill()'s result. It costs money once handed over.
+
+        Saves the recipient contact first when waybill() found none.
+        Returns the save row: Ref, IntDocNumber, CostOnSite, EstimatedDeliveryDate.
+        """
+        body = dict(body)
+        if new_contact:
+            body["ContactRecipient"] = self.client.rows(
+                "ContactPerson", "save", new_contact)[0]["Ref"]
+        return self.rows("save", body)[0]
+
+    def cancel(self, number, days=30):
+        """Delete a waybill this account created and has not handed over yet."""
+        today = date.today()
+        rows = self.rows("getDocumentList", {
+            "DateTimeFrom": (today - timedelta(days=days)).strftime(DATE_FORMAT),
+            "DateTimeTo": today.strftime(DATE_FORMAT), "Page": 1, "Limit": 500})
+        found = [row for row in rows if row.get("IntDocNumber") == str(number)]
+        if not found:
+            raise ValueError("waybill %s is not among this account's last %d days"
+                             % (number, days))
+        return self.rows("delete", {"DocumentRefs": found[0]["Ref"]})
+
     def incoming(self, **kwargs):
         """Parcels addressed to the account phone."""
         kwargs.setdefault("direction", "in")

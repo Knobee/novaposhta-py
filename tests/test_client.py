@@ -303,6 +303,50 @@ class TestTimeline(unittest.TestCase):
         ])
 
 
+class TestSending(unittest.TestCase):
+    """waybill() only reads; send() saves a missing contact, then the waybill."""
+
+    def _lookups(self, recipient_contacts):
+        return [
+            envelope([{"Ref": "sender"}]),
+            envelope([{"Ref": "sender-contact", "Phones": "380500000001"}]),
+            envelope([{"Ref": "recipients"}]),
+            envelope(recipient_contacts),
+            envelope([{"Ref": "branch-17"}]),
+            envelope([{"Ref": "branch-222"}]),
+        ]
+
+    def _waybill(self, opener):
+        client = NovaPoshtaClient(api_key="x", opener=opener)
+        body, new_contact = client.internet_document.waybill(
+            "city-a", "17", "city-b", "222", "Шевченко Тарас", "+38 050 000 0002",
+            "0.5", "200", "Books")
+        return client, body, new_contact
+
+    def test_an_existing_contact_is_reused_and_nothing_is_written(self):
+        opener = fake_opener(self._lookups([{"Ref": "known", "Phones": "380500000002"}]))
+        _, body, new_contact = self._waybill(opener)
+        self.assertIsNone(new_contact)
+        self.assertEqual((body["ContactRecipient"], body["SenderAddress"],
+                          body["RecipientAddress"], body["RecipientsPhone"]),
+                         ("known", "branch-17", "branch-222", "380500000002"))
+        self.assertNotIn("save", [sent["calledMethod"] for sent in opener.sent])
+
+    def test_send_saves_a_new_contact_first(self):
+        opener = fake_opener(self._lookups([]) + [
+            envelope([{"Ref": "new-contact"}]),
+            envelope([{"Ref": "waybill", "IntDocNumber": "20450000000003"}]),
+        ])
+        client, body, new_contact = self._waybill(opener)
+        self.assertEqual((new_contact["LastName"], new_contact["FirstName"]),
+                         ("Шевченко", "Тарас"))
+        created = client.internet_document.send(body, new_contact)
+        self.assertEqual(created["IntDocNumber"], "20450000000003")
+        self.assertEqual([(sent["modelName"], sent["calledMethod"]) for sent in opener.sent[-2:]],
+                         [("ContactPerson", "save"), ("InternetDocument", "save")])
+        self.assertEqual(opener.sent[-1]["methodProperties"]["ContactRecipient"], "new-contact")
+
+
 class TestStatusGroups(unittest.TestCase):
     def test_groups_and_english(self):
         self.assertEqual([status_group(code) for code in ("1", 6, "7", "9", "102")],

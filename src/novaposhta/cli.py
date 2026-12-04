@@ -23,6 +23,8 @@ Commands:
   parcels      List parcels in both directions
   track        Track one or more TTN numbers
   timeline     Show the trip of one parcel, stop by stop
+  send         Create a waybill, branch or parcel locker to branch or locker
+  cancel       Delete a waybill you created and have not handed over
   cities       Search the cached city directory by substring
   warehouses   List the warehouses of a city
   price        Quote a shipment price
@@ -47,6 +49,9 @@ Examples:
   np track 20450000000000
   np track 20450000000000 380971234567
   np timeline 20450000000000 --english
+  np send --from Харків 17 --to Київ 222 --name "Шевченко Тарас"
+          --phone 380XXXXXXXXX --weight 0.5 --cost 200 --description Books
+  np cancel 20450000000000
   np cities Харків
   np warehouses Львів --limit 10
   np price <fromRef> <toRef> 1 500
@@ -146,6 +151,43 @@ def command_mutate(args):
               "money.\nAdd --yes-create to send it.", file=sys.stderr)
         return 2
     print_json(client.call(args.model, args.method, properties))
+    return 0
+
+
+def command_send(args):
+    """Create a waybill. A dry run unless --yes-create, like mutate."""
+    client = make_client(args)
+    ends = []
+    for city_text, branch in (args.from_place, args.to_place):
+        city_ref, city_name, _ = client.address.city_ref(city_text)
+        if not city_ref:
+            raise ConfigError("no city called %s" % city_text)
+        ends.append((city_ref, city_name, branch))
+    body, new_contact = client.internet_document.waybill(
+        ends[0][0], ends[0][2], ends[1][0], ends[1][2],
+        args.name, args.phone, args.weight, args.cost, args.description,
+        payer=args.payer)
+    print("From  %s, branch or locker %s" % (ends[0][1], ends[0][2]))
+    print("To    %s, branch or locker %s: %s" % (ends[1][1], ends[1][2], args.name))
+    print("      %s kg, declared %s UAH, %s pays, \"%s\""
+          % (args.weight, args.cost, args.payer, args.description))
+    if new_contact:
+        print("      the recipient becomes a new saved contact")
+    if not args.yes_create:
+        print("\nDry run. Add --yes-create to create the waybill. Nothing is "
+              "charged until the parcel is handed over.", file=sys.stderr)
+        return 2
+    created = client.internet_document.send(body, new_contact)
+    print("\nWaybill %s, %s UAH, due %s"
+          % (created.get("IntDocNumber"), created.get("CostOnSite"),
+             created.get("EstimatedDeliveryDate")))
+    return 0
+
+
+def command_cancel(args):
+    client = make_client(args)
+    client.internet_document.cancel(args.ttn)
+    print("Waybill %s deleted." % args.ttn)
     return 0
 
 
@@ -384,6 +426,28 @@ def build_parser():
                           help="describe the stops in English")
     timeline.add_argument("--json", action="store_true")
     timeline.set_defaults(handler=command_timeline)
+
+    send = subparsers.add_parser("send", help="create a waybill")
+    send.add_argument("--from", dest="from_place", nargs=2, required=True,
+                      metavar=("CITY", "BRANCH"),
+                      help="your city and branch or parcel locker number")
+    send.add_argument("--to", dest="to_place", nargs=2, required=True,
+                      metavar=("CITY", "BRANCH"))
+    send.add_argument("--name", required=True,
+                      help='recipient, surname first: "Шевченко Тарас"')
+    send.add_argument("--phone", required=True, help="recipient phone, 380XXXXXXXXX")
+    send.add_argument("--weight", required=True, help="kg")
+    send.add_argument("--cost", required=True, help="declared value, UAH")
+    send.add_argument("--description", required=True)
+    send.add_argument("--payer", choices=("Sender", "Recipient"), default="Sender")
+    send.add_argument("--yes-create", action="store_true",
+                      help="really create the waybill")
+    send.set_defaults(handler=command_send)
+
+    cancel = subparsers.add_parser("cancel",
+                                   help="delete a waybill not handed over yet")
+    cancel.add_argument("ttn")
+    cancel.set_defaults(handler=command_cancel)
 
     cities = subparsers.add_parser("cities", help="search cities by substring")
     cities.add_argument("substring")

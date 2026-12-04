@@ -76,6 +76,11 @@ np track 20450000000000
 np track 20450000000000 380971234567     # phone unlocks full detail
 np timeline 20450000000000 --english     # the trip, stop by stop
 
+np send --from Харків 17 --to Київ 222 --name "Шевченко Тарас" \
+        --phone 380XXXXXXXXX --weight 0.5 --cost 200 --description Books
+                              # dry run; add --yes-create to make the waybill
+np cancel 20450000000000      # delete a waybill not handed over yet
+
 np cities Харків
 np warehouses Львів --limit 10
 np price <fromRef> <toRef> 1 500
@@ -449,7 +454,23 @@ made in the app. Nothing is charged at creation: you pay when the parcel is
 handed over at a branch or parcel locker. Until then, `InternetDocument.delete`
 removes it.
 
-### Sending a parcel: a tested example
+### Sending a parcel
+
+`np send` and the library's `waybill()`, `send()` and `cancel()` do the whole
+flow below for a parcel between branches or parcel locker numbers:
+
+```python
+body, new_contact = client.internet_document.waybill(
+    from_city_ref, "17", to_city_ref, "222", "Шевченко Тарас", "380XXXXXXXXX",
+    weight="0.5", cost="200", description="Books")   # read-only lookups
+created = client.internet_document.send(body, new_contact)   # creates it
+client.internet_document.cancel(created["IntDocNumber"])     # deletes it
+```
+
+`waybill()` reuses a saved recipient contact with the same phone; otherwise
+`send()` saves one first. `cancel()` does not remove that contact.
+
+### The same, step by step: a tested example
 
 Tested on 2026-12-04 with a private person's account: a waybill between two
 Kharkiv branches, created, listed with `StateId` 1, deleted, and the contact
