@@ -37,6 +37,7 @@ STATUSES = {
 # Timeline events that don't follow the pattern below
 EVENTS = {
     "CreateID": "Waybill created, not handed over yet",
+    "OrderRedirecting": "Redirect ordered",
 }
 
 # Arrival or departure, at which end of the trip, at what, and whether it's a plan:
