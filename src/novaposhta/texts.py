@@ -62,6 +62,10 @@ _VERBS = {
 }
 
 
+# How Nova Poshta labels a sender or recipient that is a person, not a company
+COUNTERPARTIES = {"Приватна особа": "Private person"}  # noqa: RUF001
+
+
 def status_text(code: str, fallback: str | None) -> str | None:
     """Retrieve the English for a tracking status, or what the API said."""
     return STATUSES.get(code, fallback)
