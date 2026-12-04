@@ -134,6 +134,25 @@ class TestFailureHandling(unittest.TestCase):
         self.assertEqual(caught.exception.error_codes, ["20000900767"])
         self.assertFalse(caught.exception.is_auth_failure)
 
+    def test_rate_limit_is_retried_after_a_pause(self):
+        limited = envelope([], success=False, errors=["To many requests"])
+        opener = fake_opener([limited, envelope([{"Ref": "a"}])])
+        client = NovaPoshtaClient(api_key="x", opener=opener, warning_handler=lambda *a: None)
+        with mock.patch("novaposhta.client.time.sleep") as sleep:
+            rows = client.rows("Address", "getWarehouses")
+        self.assertEqual(rows, [{"Ref": "a"}])
+        sleep.assert_called_once_with(10.0)
+
+    def test_rate_limit_gives_up_after_the_retries(self):
+        limited = envelope([], success=False, errors=["To many requests"])
+        opener = fake_opener([limited, limited, limited])
+        client = NovaPoshtaClient(api_key="x", opener=opener, warning_handler=lambda *a: None)
+        with mock.patch("novaposhta.client.time.sleep"):
+            with self.assertRaises(ApiError) as caught:
+                client.call("Address", "getWarehouses")
+        self.assertTrue(caught.exception.is_rate_limited)
+        self.assertEqual(len(opener.sent), 3)
+
     def test_user_is_undefined_reports_an_auth_failure(self):
         client = NovaPoshtaClient(
             api_key="", opener=fake_opener([envelope(

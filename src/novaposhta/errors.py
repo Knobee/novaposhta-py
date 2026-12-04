@@ -37,3 +37,12 @@ class ApiError(NovaPoshtaError):
         inside errors, not as HTTP 401.
         """
         return any("User is undefined" in str(item) for item in self.errors)
+
+    @property
+    def is_rate_limited(self):
+        """True when Nova Poshta refused the call as too many requests.
+
+        It says so in errors ("To many requests", their spelling) over HTTP
+        200, not with HTTP 429.
+        """
+        return any("many requests" in str(item).lower() for item in self.errors)

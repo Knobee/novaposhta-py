@@ -421,9 +421,9 @@ retry twice with exponential backoff, and only on HTTP 429, 500, 502, 503, and
 
 Nova Poshta's own rate limit does **not** arrive as HTTP 429. It comes back as
 HTTP 200 with `success: false` and the error `"To many requests"` (their
-spelling), so it raises `ApiError` and is not retried. A cold `np cities`
-followed straight away by `np warehouses` can trip it. Wait about 20 seconds
-and run the second command again.
+spelling). A cold `np cities` followed straight away by `np warehouses` can trip
+it. The client recognises it (`ApiError.is_rate_limited`) and retries twice,
+after 10 and then 20 seconds, before giving up.
 
 `Common.getMessageCodeText` is the dictionary that turns any `errorCode` or
 `warningCode` into readable text. The client fetches it once and decodes locally:

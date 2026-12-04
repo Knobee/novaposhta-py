@@ -29,6 +29,8 @@ PAGE_DELAY_SECONDS = 0.3
 RETRY_ATTEMPTS = 2
 RETRY_BACKOFF_SECONDS = 2.0
 RETRY_STATUS_CODES = (429, 500, 502, 503, 504)
+# Nova Poshta's own rate limit wants a longer pause than a transport failure.
+RATE_LIMIT_BACKOFF_SECONDS = 10.0
 
 # The two shapes that nest their rows one level below data.
 # searchSettlements and searchSettlementStreets use Addresses.
@@ -159,21 +161,26 @@ class NovaPoshtaClient:
             headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
             method="POST",
         )
-        raw = self._send_with_retry(request)
-        try:
-            envelope = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise NetworkError("response is not JSON: %s" % error)
+        for attempt in range(self.retries + 1):
+            raw = self._send_with_retry(request)
+            try:
+                envelope = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as error:
+                raise NetworkError("response is not JSON: %s" % error)
+            if envelope.get("success"):
+                break
+            error = ApiError(
+                model, method, envelope.get("errors"), envelope.get("errorCodes")
+            )
+            # The rate limit arrives as success: false over HTTP 200, not as 429
+            if not error.is_rate_limited or attempt == self.retries:
+                raise error
+            self._backoff(attempt, "rate limited", RATE_LIMIT_BACKOFF_SECONDS)
 
         warnings = envelope.get("warnings") or []
         if warnings and not quiet and self.warning_handler:
             for warning in warnings:
                 self.warning_handler(model, method, warning)
-
-        if not envelope.get("success"):
-            raise ApiError(
-                model, method, envelope.get("errors"), envelope.get("errorCodes")
-            )
         return envelope
 
     def _send_with_retry(self, request):
@@ -200,8 +207,8 @@ class NovaPoshtaClient:
             raise NetworkError("no response from %s" % self.url)
         return raw
 
-    def _backoff(self, attempt, reason):
-        pause = RETRY_BACKOFF_SECONDS * (2 ** attempt)
+    def _backoff(self, attempt, reason, base_seconds=RETRY_BACKOFF_SECONDS):
+        pause = base_seconds * (2 ** attempt)
         if self.warning_handler:
             self.warning_handler("transport", "retry",
                                  "%s, retry in %.1f s" % (reason, pause))
