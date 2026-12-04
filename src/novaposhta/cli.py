@@ -134,8 +134,8 @@ def command_call(args):
 def command_mutate(args):
     """Any mutating or billable method, gated behind --yes-create.
 
-    InternetDocument.save creates a real waybill. It is billable and awkward
-    to reverse, so the request body goes to the screen for review first.
+    InternetDocument.save creates a real waybill, charged once the parcel is
+    handed over, so the request body goes to the screen for review first.
     """
     client = make_client(args)
     properties = _parse_properties(args.properties)

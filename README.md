@@ -444,12 +444,70 @@ np mutate InternetDocument save '{...}'               # dry run, exit 2
 np mutate InternetDocument save '{...}' --yes-create  # actually sends
 ```
 
-`InternetDocument.save` creates a real ТТН. It is billable and awkward to
-reverse.
+`InternetDocument.save` creates a real ТТН on your account, the same as one
+made in the app. Nothing is charged at creation: you pay when the parcel is
+handed over at a branch or parcel locker. Until then, `InternetDocument.delete`
+removes it.
 
-**The mutating methods are unverified.** Their parameter requirements come from
-other client libraries, not from live testing. Check them against the official
-docs before you rely on them.
+### Sending a parcel: a tested example
+
+Tested on 2026-12-04 with a private person's account: a waybill between two
+Kharkiv branches, created, listed with `StateId` 1, deleted, and the contact
+removed again. It needs four things from your account and two branch Refs.
+
+```python
+import datetime
+from novaposhta import NovaPoshtaClient, KHARKIV_CITY_REF
+
+client = NovaPoshtaClient()
+phone = client.phone                     # your own, 380XXXXXXXXX
+
+# Your sender profile and its contact person (a private account has one each)
+sender = client.rows("Counterparty", "getCounterparties",
+                     {"CounterpartyProperty": "Sender", "Page": "1"})[0]["Ref"]
+sender_contact = client.rows("Counterparty", "getCounterpartyContactPersons",
+                             {"Ref": sender, "Page": "1"})[0]["Ref"]
+
+# The recipient must be a saved contact under your Recipient profile.
+# A name and phone given inline are refused with "ContactRecipient not selected".
+recipient = client.rows("Counterparty", "getCounterparties",
+                        {"CounterpartyProperty": "Recipient", "Page": "1"})[0]["Ref"]
+contact = client.rows("ContactPerson", "save", {
+    "CounterpartyRef": recipient, "FirstName": "Тарас", "LastName": "Шевченко",
+    "Phone": "380XXXXXXXXX"})[0]["Ref"]
+
+# Branch Refs come from the branch directory. The SenderAddress and
+# RecipientAddress Refs in your parcel lists are a different kind and are
+# refused with "SenderAddress does not exists".
+def branch(city_ref, number):
+    return client.rows("Address", "getWarehouses",
+                       {"CityRef": city_ref, "WarehouseId": number})[0]["Ref"]
+
+waybill = client.rows("InternetDocument", "save", {
+    "PayerType": "Sender", "PaymentMethod": "Cash",
+    "DateTime": datetime.date.today().strftime("%d.%m.%Y"),
+    "CargoType": "Parcel", "Weight": "0.5", "SeatsAmount": "1",
+    "ServiceType": "WarehouseWarehouse", "Description": "Books", "Cost": "200",
+    "CitySender": KHARKIV_CITY_REF, "Sender": sender,
+    "SenderAddress": branch(KHARKIV_CITY_REF, "17"),
+    "ContactSender": sender_contact, "SendersPhone": phone,
+    "CityRecipient": KHARKIV_CITY_REF, "Recipient": recipient,
+    "RecipientAddress": branch(KHARKIV_CITY_REF, "77"),
+    "ContactRecipient": contact, "RecipientsPhone": "380XXXXXXXXX",
+})[0]
+print(waybill["IntDocNumber"], waybill["CostOnSite"], waybill["EstimatedDeliveryDate"])
+
+# Changed your mind before handing it over?
+client.rows("InternetDocument", "delete", {"DocumentRefs": waybill["Ref"]})
+client.rows("ContactPerson", "delete", {"Ref": contact})
+```
+
+After `delete`, the waybill leaves `getDocumentList` at once. The public
+tracking lookup can still show it as "created, not handed over" for a while.
+
+**Not tested:** courier pickup, address delivery, cash on delivery and the other
+`InternetDocument.save` options. Their parameters come from other client
+libraries; check them against the official docs before you rely on them.
 
 ## Corrections to the commonly-copied method list
 
