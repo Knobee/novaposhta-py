@@ -38,6 +38,9 @@ STATUSES = {
 EVENTS = {
     "CreateID": "Waybill created, not handed over yet",
     "OrderRedirecting": "Redirect ordered",
+    # A hop within one city, as after a redirect to another branch there
+    "ArrivalSameSettlementLocal": "Arrived at the depot",
+    "ArrivalSameSettlementLocalFuture": "Will arrive at the depot",
 }
 
 # Arrival or departure, at which end of the trip, at what, and whether it's a plan:
@@ -80,9 +83,10 @@ def event_text(event: str | None, fallback: str | None) -> str | None:
     if event == "InCityRecipientPlanFuture":
         place = "the parcel locker" if "поштомат" in (fallback or "") else "the branch"
         return f"Will arrive at {place}"
-    if event == "Departure":
+    if event in ("Departure", "DepartureFuture"):
         place = "the parcel locker" if "поштомат" in (fallback or "") else "the branch"
-        return f"Left {place}"
+        verb = "Will leave" if event.endswith("Future") else "Left"
+        return f"{verb} {place}"
     if match := _HANDOVER.fullmatch(event):
         # The API puts the number of the branch or parcel locker in its text
         verb = "Accepted" if match[1] == "Sender" else "Arrived"
