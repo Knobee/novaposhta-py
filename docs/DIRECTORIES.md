@@ -140,18 +140,20 @@ Type Refs are stable:
 
 ### Name uniqueness: read this before you match on names
 
-Measured across all 26,774 rows:
+Measured across all 26,766 rows on 2026-12-04. Collisions counts the keys that
+more than one row shares:
 
 | Key | Distinct | Collisions |
 |---|---:|---:|
-| name | 16,433 | **3,080** |
-| name + oblast | 22,833 | **2,360** |
-| name + oblast + raion | 26,704 | 70 |
-| **name + oblast + raion + type** | 26,763 | **11** |
-| `IndexCOATSU1` alone | 26,747 | 19 |
+| name | 16,436 | **3,074** |
+| name + oblast | 22,833 | **2,354** |
+| name + oblast + raion | 26,696 | 70 |
+| **name + oblast + raion + type** | 26,755 | **11** |
+| `IndexCOATSU1` alone | 26,739 | 19 |
 
-`Олександрівка` appears 40 times and `Михайлівка` 39 times. Odesa oblast alone
-holds 8 settlements called `Новоселівка`. **Never match on name alone.**
+`Олександрівка` appears 91 times across 20 oblasts, and `Михайлівка` 96 times.
+Odesa oblast alone holds 10 settlements called `Новоселівка`. **Never match on
+name alone.**
 
 ---
 

@@ -194,7 +194,7 @@ Results are ranked: a named `oblast` first, then settlement type, then how the
 match was found. Type ranking matters: without it `Poltava` answers with a
 village in Luhansk oblast ahead of the oblast capital.
 
-Pass `oblast` whenever you know it. Олександрівка appears **40 times**.
+Pass `oblast` whenever you know it. Олександрівка appears **91 times**, in 20 oblasts.
 
 Grammatical case is **not** handled. `Дергачей` and `Печенігів` are genitive
 plurals, and recovering a nominative needs language rules rather than string
@@ -419,6 +419,12 @@ Requests page at `Limit=1000` with a 0.3 second pause between pages. Failures
 retry twice with exponential backoff, and only on HTTP 429, 500, 502, 503, and
 504. There is no retry loop that could hammer the endpoint.
 
+Nova Poshta's own rate limit does **not** arrive as HTTP 429. It comes back as
+HTTP 200 with `success: false` and the error `"To many requests"` (their
+spelling), so it raises `ApiError` and is not retried. A cold `np cities`
+followed straight away by `np warehouses` can trip it. Wait about 20 seconds
+and run the second command again.
+
 `Common.getMessageCodeText` is the dictionary that turns any `errorCode` or
 `warningCode` into readable text. The client fetches it once and decodes locally:
 
@@ -468,8 +474,10 @@ method. It shows what your key can actually reach.
 `np probe --anon` runs the same walk with an empty key. Compare the two. The
 methods that fail with `"User is undefined"` on an empty key and pass with yours
 are exactly your account-scoped ones: `Counterparty.*`,
-`InternetDocument.getDocumentList`, `ScanSheet.*`, and the `AdditionalService`
-order lists.
+`InternetDocument.getDocumentList`, the two phone-scoped parcel lists,
+`getDocumentsEWMovement`, `ScanSheet.*`, and the `AdditionalService` order
+lists. The `LoyaltyUser` probes need `NOVAPOSHTA_PHONE` and are skipped without
+it.
 
 ## Tests
 
@@ -477,8 +485,10 @@ order lists.
 python3 -m unittest discover -s tests -v
 ```
 
-30 tests, all offline. Nothing in the suite touches the network.
+83 tests, all offline. Nothing in the suite touches the network.
 
 ## Licence
 
-MIT.
+MIT, see [LICENSE](LICENSE).
+
+Not affiliated with Nova Poshta. The service names belong to their owners.
