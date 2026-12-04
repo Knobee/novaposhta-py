@@ -67,7 +67,7 @@ def resolve_phone(env_paths=None):
 def resolve_cache_dir(env_paths=None, default=None):
     """Return where the directory cache lives.
 
-    The directories are large — about 15 MB — so a deployment may want them
+    The directories are large (about 15 MB), so a deployment may want them
     on a different volume, or shared between processes.
     """
     value = _lookup(CACHE_DIR_NAMES, env_paths)

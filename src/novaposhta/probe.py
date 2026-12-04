@@ -119,10 +119,20 @@ def build_plan(client):
     add("InternetDocument", "getDocument",
         {"Ref": document_ref} if document_ref else {},
         skip=None if document_ref else "no document Ref in the last 30 days")
-    add("InternetDocument", "getIncomingDocumentsByPhone",
-        {"DateFrom": (today - timedelta(days=180)).strftime(DATE_FORMAT) + " 00:00:00",
-         "DateTo": (today + timedelta(days=1)).strftime(DATE_FORMAT) + " 00:00:00",
-         "Limit": "10", "Page": "1"})
+    for method in ("getIncomingDocumentsByPhone", "getOutgoingDocumentsByPhone"):
+        add("InternetDocument", method,
+            {"DateFrom": (today - timedelta(days=180)).strftime(DATE_FORMAT) + " 00:00:00",
+             "DateTo": (today + timedelta(days=1)).strftime(DATE_FORMAT) + " 00:00:00",
+             "Limit": "10", "Page": "1"})
+    add("InternetDocument", "getDocumentsEWMovement",
+        {"Number": "20450000000000", "NewFormat": "1"})
+    phone = client.phone
+    no_phone = None if phone else "no account phone set"
+    add("LoyaltyUser", "getUnclosedDocumentsByPhone",
+        {"Phone": phone, "Page": "1", "Limit": "5"}, skip=no_phone)
+    add("LoyaltyUser", "getMessagesByPhone",
+        {"Phone": phone, "Page": "1", "Limit": "1", "Language": "UA"},
+        skip=no_phone)
 
     add("ScanSheet", "getScanSheetList")
     add("ScanSheet", "getScanSheet",

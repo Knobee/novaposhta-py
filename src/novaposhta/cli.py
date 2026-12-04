@@ -11,6 +11,7 @@ from .client import NovaPoshtaClient
 from .credentials import DEFAULT_ENV_PATHS
 from .errors import ApiError, ConfigError, NetworkError
 from .models import describe
+from .texts import status_text
 
 TTN_LENGTH = 14
 PHONE_PATTERN = re.compile(r"^\+?\d{10,12}$")
@@ -21,6 +22,7 @@ Commands:
   outgoing     List parcels sent from the account phone
   parcels      List parcels in both directions
   track        Track one or more TTN numbers
+  timeline     Show the trip of one parcel, stop by stop
   cities       Search the cached city directory by substring
   warehouses   List the warehouses of a city
   price        Quote a shipment price
@@ -44,6 +46,7 @@ Examples:
   np parcels --json               both directions, raw JSON
   np track 20450000000000
   np track 20450000000000 380971234567
+  np timeline 20450000000000 --english
   np cities Харків
   np warehouses Львів --limit 10
   np price <fromRef> <toRef> 1 500
@@ -197,9 +200,12 @@ def command_parcels(args):
             row.get("CityRecipientDescription")
             or address.get("RecipientSettlementDescription") or "?",
             address.get("RecipientWarehouseNumber") or "?")
+        status = row.get("TrackingStatusName") or ""
+        if args.english:
+            status = status_text(str(row.get("TrackingStatusCode")), status)
         print("%-9s %-15s %-24s %s -> %s"
               % (row.get("TypeOfDocument", "?"), row.get("Number", "?"),
-                 (row.get("TrackingStatusName") or "")[:24], origin, target))
+                 status[:24], origin, target))
         print("          %s -> %s"
               % (row.get("SenderName") or "?",
                  row.get("RecipientName") or row.get("RecipientFullName") or "?"))
@@ -213,6 +219,24 @@ def command_parcels(args):
         due = row.get("ScheduledDeliveryDate") or ""
         if due and not due.startswith("0001"):
             print("          due: %s" % due)
+    return 0
+
+
+def command_timeline(args):
+    client = make_client(args)
+    entries = client.internet_document.timeline(args.ttn, english=args.english)
+    if args.json:
+        print_json(entries)
+        return 0
+    if not entries:
+        print("No timeline for %s." % args.ttn)
+        return 0
+    marks = {"passed": " ", "now": ">", "future": "~"}
+    for entry in entries:
+        print("%s %-19s %s" % (marks.get(entry["state"], "?"),
+                               (entry["time"] or "").replace("T", " "),
+                               entry["description"] or entry["event"] or ""))
+    print("\nTimes are Kyiv local. > is where it is now, ~ is planned.")
     return 0
 
 
@@ -340,6 +364,8 @@ def build_parser():
                          help="default %s" % default_direction)
         sub.add_argument("--waiting", action="store_true",
                          help="only parcels that wait at the warehouse")
+        sub.add_argument("--english", action="store_true",
+                         help="statuses in English")
         sub.add_argument("--json", action="store_true")
         sub.set_defaults(handler=command_parcels)
 
@@ -350,6 +376,14 @@ def build_parser():
                             "positional value also works")
     track.add_argument("--json", action="store_true")
     track.set_defaults(handler=command_track)
+
+    timeline = subparsers.add_parser("timeline",
+                                     help="show the trip of one parcel")
+    timeline.add_argument("ttn")
+    timeline.add_argument("--english", action="store_true",
+                          help="describe the stops in English")
+    timeline.add_argument("--json", action="store_true")
+    timeline.set_defaults(handler=command_timeline)
 
     cities = subparsers.add_parser("cities", help="search cities by substring")
     cities.add_argument("substring")

@@ -62,8 +62,9 @@ def extract_records(envelope):
     level deeper. This handles all of them.
     """
     data = envelope.get("data") or []
-    info = envelope.get("info") or {}
-    total = info.get("totalCount")
+    info = envelope.get("info")
+    # Most methods send info as an object; getDocumentsEWMovement sends a list
+    total = info.get("totalCount") if isinstance(info, dict) else None
     if len(data) == 1 and isinstance(data[0], dict):
         for field in NESTED_ROW_FIELDS:
             rows = data[0].get(field)
@@ -289,6 +290,11 @@ class NovaPoshtaClient:
     def internet_document(self):
         from .models import InternetDocument
         return self._namespace(InternetDocument)
+
+    @property
+    def loyalty_user(self):
+        from .models import LoyaltyUser
+        return self._namespace(LoyaltyUser)
 
     @property
     def address_general(self):

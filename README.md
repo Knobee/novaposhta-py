@@ -1,6 +1,6 @@
 # novaposhta-py
 
-A Nova Poshta (Нова Пошта) API client for Python. **Standard library only** — no
+A Nova Poshta (Нова Пошта) API client for Python. **Standard library only**: no
 `requests`, no `pip install` of anything, no virtualenv required. It works on a
 box with no access to PyPI.
 
@@ -70,9 +70,11 @@ np incoming                   # parcels on their way to you
 np incoming --waiting         # only those ready for pickup
 np outgoing --days 30         # what you sent in the last 30 days
 np parcels --json             # both directions, raw JSON
+np parcels --english          # statuses in English
 
-np track 20450000000002
-np track 20450000000002 380971234567     # phone unlocks full detail
+np track 20450000000000
+np track 20450000000000 380971234567     # phone unlocks full detail
+np timeline 20450000000000 --english     # the trip, stop by stop
 
 np cities Харків
 np warehouses Львів --limit 10
@@ -107,7 +109,7 @@ print(quote[0]["Cost"])
 ```
 
 Namespaces: `client.common`, `client.address`, `client.tracking`,
-`client.internet_document`, `client.counterparty`,
+`client.internet_document`, `client.loyalty_user`, `client.counterparty`,
 `client.additional_service`.
 
 For anything not wrapped, use the escape hatch:
@@ -133,7 +135,7 @@ client.address_general.find_regions("Лозів", oblast="Харківська")
 
 Each region carries `RegionType`, which separates a `район` from a
 `міська рада`. That matters, because `settlements.RegionsDescription` mixes
-both in one field — Kharkiv oblast shows `Лозівський` and `Лозівська` side by
+both in one field: Kharkiv oblast shows `Лозівський` and `Лозівська` side by
 side.
 
 `getSettlementCountryRegion` accepts only a **settlement**-namespace Area Ref.
@@ -189,7 +191,7 @@ directory, a 5-character prefix is ambiguous for 66% of keys and even 8
 characters for 23%.
 
 Results are ranked: a named `oblast` first, then settlement type, then how the
-match was found. Type ranking matters — without it `Poltava` answers with a
+match was found. Type ranking matters: without it `Poltava` answers with a
 village in Luhansk oblast ahead of the oblast capital.
 
 Pass `oblast` whenever you know it. Олександрівка appears **40 times**.
@@ -201,7 +203,7 @@ rules.
 ### Local geo
 
 Nova Poshta gives every settlement a coordinate but has **no reverse
-geocode** — `findNearestWarehouse` takes text, not a point. So point-to-place
+geocode**: `findNearestWarehouse` takes text, not a point. So point-to-place
 lookup runs locally, over a coarse grid.
 
 ```python
@@ -264,41 +266,135 @@ holds the current page.
 
 **There are three response shapes.** Most methods return a flat `data[]`.
 `searchSettlements` and `searchSettlementStreets` nest as `data[0].Addresses[]`
-with `data[0].TotalCount`. `getIncomingDocumentsByPhone` nests as
+with `data[0].TotalCount`. The phone-scoped parcel lists nest as
 `data[0].result[]`. `extract_records()` handles all three.
+
+**"No date" is the year 1.** An empty date comes back as
+`0001-01-01 00:00:00`, not as null or an empty string.
+
+**Two date parameter styles.** `getDocumentList` takes `DateTimeFrom` and
+`DateTimeTo` as `dd.mm.yyyy`. The phone-scoped parcel lists take `DateFrom` and
+`DateTo` as `dd.mm.yyyy HH:MM:SS`.
+
+**`info` is usually an object, not always.** `getDocumentsEWMovement` sends it
+as a list. `extract_records()` copes with both.
 
 **Everything is keyed on `Ref` UUIDs, not names.** The usual flow is
 `search_settlements` → city Ref → `warehouses` → warehouse Ref → `price` →
 `save`. A settlement Ref lives in a different namespace from a city Ref.
 
-## Listing parcels addressed to you
+## Listing your parcels
 
 This is the part the official method table does not make obvious.
 
 `InternetDocument.getDocumentList` is scoped to **the key**. It lists what your
 account *created*, so it never shows a parcel someone else sent you.
 
-`InternetDocument.getIncomingDocumentsByPhone` is scoped to **the phone on the
-account**. It is the only way to enumerate parcels addressed to you. You pass no
-phone parameter — Nova Poshta reads it from the account behind the key. Rows
-carry `TypeOfDocument`, either `Incoming` or `Outgoing`.
+The parcels tied to **the phone on the account** come from two methods, one per
+direction:
+
+- `InternetDocument.getIncomingDocumentsByPhone`: parcels addressed to you. This
+  is the only way to enumerate them.
+- `InternetDocument.getOutgoingDocumentsByPhone`: parcels you sent, including
+  ones handed over at a branch without the API. It is missing from most method
+  lists and client libraries.
+
+Neither list holds the other direction. You pass no phone parameter, because
+Nova Poshta reads it from the account behind the key. Incoming rows carry
+`TypeOfDocument: Incoming`; outgoing rows carry no `TypeOfDocument` at all, so
+the client sets it to `Outgoing`.
 
 ```python
 client.internet_document.incoming()               # addressed to you
 client.internet_document.outgoing()               # sent by you
 client.internet_document.parcels()                # both
-client.internet_document.incoming(waiting=True)   # at the warehouse, ready
+client.internet_document.incoming(waiting=True)   # at the branch, ready
+client.internet_document.archive()                # archived ones
 ```
 
-`waiting=True` keeps `TrackingStatusCode` 7 and 8, which mean the parcel sits at
-the warehouse and waits for pickup.
+A waybill you created but have not handed over yet is only in
+`getDocumentList`, with `StateId` `"1"` (`CREATED_STATE_ID`). It joins the
+outgoing list once Nova Poshta has the parcel.
 
-The two lists are **not** supersets of each other. A waybill created through the
-API can appear in `getDocumentList` and not in the phone-scoped list.
+`client.loyalty_user.unclosed_documents()` answers "what is still open?" in one
+short call: every parcel not closed yet, as `{"Barcode", "DataType"}` with
+`DataType` either `Sender` or `Recipient`. It needs the account phone set.
 
 Credit: the `getIncomingDocumentsByPhone` approach comes from
 [krasnoukhov/homeassistant-nova-poshta](https://github.com/krasnoukhov/homeassistant-nova-poshta),
 which uses the same method to drive per-warehouse Home Assistant sensors.
+
+## Status codes
+
+`TrackingStatusCode` (from the parcel lists and `getStatusDocuments`) falls into
+three groups. `status_group(code)` returns the group name.
+
+| Group | Codes | Meaning |
+|---|---|---|
+| `in_transit` | 1, 4, 5, 6, 12, 41, 101, 104, 111, 112 | from waybill created to on the way to the recipient |
+| `waiting` | 7, 8 | at the branch (7) or parcel locker (8), ready for pickup |
+| `received` | 9, 10, 11, 106 | collected |
+
+2, 3, 102, 103 and 105 (deleted, not found, refused, storage stopped) belong to
+no group. `Common.getDocumentStatuses` uses a **different numbering**, so do not
+decode these codes with it.
+
+## Following a parcel's trip
+
+`InternetDocument.getDocumentsEWMovement`, with `{"Number": ..., "NewFormat":
+"1"}`, returns the trip the Nova Post app shows: the stops passed, the current
+one and the planned ones.
+
+```python
+client.internet_document.movement(number)   # {"passed": [...], "now": [...], "future": [...]}
+client.internet_document.timeline(number, english=True)   # flat, oldest first
+```
+
+```text
+$ np timeline 20450000000000 --english
+  2026-12-03 13:53:52 Accepted at parcel locker 12345
+  2026-12-03 16:34:36 Left the parcel locker
+  2026-12-03 17:57:36 Arrived at the depot
+> 2026-12-04 06:48:22 Arrived at the depot
+~ 2026-12-04 12:00:00 Will arrive at the sorting centre
+~ 2026-12-05 12:00:00 Will arrive at the branch
+```
+
+What it does not tell you:
+
+- **Where the stops are.** Each stop has only `Event`, `EventDescription` and a
+  time. Depot fields exist and are always empty, so "arrived at the depot" never
+  says which depot. Only the first and last stops name a branch or parcel
+  locker, inside the Ukrainian text.
+- **Real UTC.** The times end in `Z` but are Kyiv local time. `timeline()` drops
+  the `Z`.
+
+## English
+
+The API speaks Ukrainian only. `status_text(code, fallback)` and
+`event_text(event, fallback)` give English for statuses and timeline events,
+following the Nova Post app's own wording ("branch", "parcel locker"). Anything
+without a translation falls back to Nova Poshta's text. For settlement names,
+`Address.getSettlements` rows carry `DescriptionTranslit`, Nova Poshta's own
+Latin spelling.
+
+## Calls found in the Nova Poshta app
+
+These are not in the official method list. They were found in the Nova Poshta
+Android app and tried against the live endpoint with an ordinary API key on
+2026-12-04.
+
+| Call | Wrapped as | Result |
+|---|---|---|
+| `LoyaltyUser.getUnclosedDocumentsByPhone` | `loyalty_user.unclosed_documents()` | every open parcel, sent or received |
+| `LoyaltyUser.getMessagesByPhone` | `loyalty_user.messages()` | the push notifications the app shows |
+| `InternetDocument.getArchiveDocumentsByPhone` | `internet_document.archive()` | archived parcels |
+| `TrackingDocument.getVehicleMovement` | `tracking.vehicle_movement()` | empty for branch and locker parcels; probably courier delivery only |
+| `TrackingDocument.getCargoLocation` | `tracking.cargo_location()` | empty for branch and locker parcels; probably courier delivery only |
+| `Address.getWarehouseLoad` | `address.warehouse_load()` | empty for the one branch tried |
+
+The newer "Nova Post" app uses a different, private service that needs the
+account owner's sign-in. This client does not touch it.
 
 ## Caching and rate limits
 

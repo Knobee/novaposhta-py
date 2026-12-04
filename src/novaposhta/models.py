@@ -18,8 +18,16 @@ LVIV_CITY_REF = "db5c88f5-391c-11dd-90d9-001a92567626"
 ODESA_CITY_REF = "db5c88d0-391c-11dd-90d9-001a92567626"
 KYIV_SETTLEMENT_REF = "e718a680-4b33-11e4-ab6d-005056801329"
 
-# TrackingStatusCode values that mean the parcel waits at the warehouse.
+# TrackingStatusCode groups. Common.getDocumentStatuses uses a different
+# numbering, so do not decode these codes with it. 2, 3, 102, 103 and 105
+# (deleted, not found, refused, storage stopped) belong to no group.
+IN_TRANSIT_STATUS_CODES = ("1", "4", "5", "6", "12", "41", "101", "104",
+                           "111", "112")
 WAITING_STATUS_CODES = ("7", "8")
+RECEIVED_STATUS_CODES = ("9", "10", "11", "106")
+
+# getDocumentList StateId of a waybill created but not handed over yet.
+CREATED_STATE_ID = "1"
 
 MAX_TRACKED_DOCUMENTS = 100
 REF_PATTERN = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}"
@@ -29,6 +37,17 @@ REF_PATTERN = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}"
 def is_ref(text):
     """True when the text looks like a Nova Poshta Ref UUID."""
     return bool(REF_PATTERN.match(str(text)))
+
+
+def status_group(code):
+    """Return "in_transit", "waiting", "received" or None for a status code."""
+    code = str(code)
+    for group, codes in (("in_transit", IN_TRANSIT_STATUS_CODES),
+                         ("waiting", WAITING_STATUS_CODES),
+                         ("received", RECEIVED_STATUS_CODES)):
+        if code in codes:
+            return group
+    return None
 
 
 def describe(row):
@@ -323,6 +342,13 @@ class Address(_Namespace):
             properties={"CityRef": city_ref}, refresh=refresh, on_page=on_page
         )
 
+    def warehouse_load(self, warehouse_ref):
+        """How busy a branch is. Found in the Nova Poshta app.
+
+        Empty for the one branch tried; maybe only some branches report it.
+        """
+        return self.rows("getWarehouseLoad", {"Warehouse": warehouse_ref})
+
     def warehouse_types(self):
         return self.rows("getWarehouseTypes")
 
@@ -368,6 +394,29 @@ class TrackingDocument(_Namespace):
             documents.append(document)
         return self.rows("getStatusDocuments", {"Documents": documents})
 
+    def _phone_documents(self, method, numbers, phone):
+        if isinstance(numbers, str):
+            numbers = [numbers]
+        return self.rows(method, {"Documents": list(numbers),
+                                  "Phone": phone or self.client.phone})
+
+    def vehicle_movement(self, numbers, phone=None):
+        """Route points of the delivery vehicle. The app calls it "delivery route".
+
+        Found in the Nova Poshta app, not in the official docs. It answers
+        "No documents found" for branch and parcel locker parcels, so it is
+        probably only for courier delivery to an address. Untried on those.
+        """
+        return self._phone_documents("getVehicleMovement", numbers, phone)
+
+    def cargo_location(self, numbers, phone=None):
+        """Where the parcel is. The app calls it "delivery location".
+
+        Found in the Nova Poshta app. Empty for branch and parcel locker
+        parcels, probably courier delivery only, like vehicle_movement.
+        """
+        return self._phone_documents("getCargoLocation", numbers, phone)
+
 
 class InternetDocument(_Namespace):
     """Waybills. Prices, delivery dates, and the parcel lists."""
@@ -410,6 +459,9 @@ class InternetDocument(_Namespace):
 
         This method is scoped to the key, so it lists what the account sent,
         not what is addressed to it. The window cannot exceed three months.
+        A row with StateId CREATED_STATE_ID ("1") is a waybill created but not
+        handed over yet. Those do not appear in outgoing() until Nova Poshta
+        has the parcel.
         """
         today = date.today()
         properties = {
@@ -428,14 +480,18 @@ class InternetDocument(_Namespace):
     def parcels(self, days=180, limit=100, direction=None, waiting=False):
         """Parcels tied to the account phone, in both directions.
 
-        This is the only way to enumerate parcels addressed to you.
-        getDocumentList returns what the key created. This method is scoped to
-        the phone on the account instead, so it also finds parcels that other
-        senders addressed to you. You pass no phone. Nova Poshta reads it from
-        the account behind the key.
+        These are the only way to enumerate parcels addressed to you.
+        getDocumentList returns what the key created. These methods are scoped
+        to the phone on the account instead, so they also find parcels that
+        other senders addressed to you, and parcels you sent from a branch
+        without the API. You pass no phone. Nova Poshta reads it from the
+        account behind the key.
 
-        The rows arrive as data[0].result, a third response shape. Each row
-        carries TypeOfDocument, either Incoming or Outgoing.
+        Incoming parcels come from getIncomingDocumentsByPhone and sent ones
+        from getOutgoingDocumentsByPhone: neither list holds the other
+        direction. The rows arrive as data[0].result, a third response shape.
+        Every row gets TypeOfDocument, Incoming or Outgoing; Nova Poshta only
+        sets it on the incoming ones.
         """
         today = date.today()
         properties = {
@@ -444,15 +500,70 @@ class InternetDocument(_Namespace):
             "Limit": limit,
             "Page": 1,
         }
-        rows = self.rows("getIncomingDocumentsByPhone", properties)
-        if direction in ("in", "Incoming"):
-            rows = [row for row in rows if row.get("TypeOfDocument") == "Incoming"]
-        elif direction in ("out", "Outgoing"):
-            rows = [row for row in rows if row.get("TypeOfDocument") == "Outgoing"]
+        rows = []
+        if direction not in ("out", "Outgoing"):
+            rows += self.rows("getIncomingDocumentsByPhone", properties)
+        if direction not in ("in", "Incoming"):
+            for row in self.rows("getOutgoingDocumentsByPhone", properties):
+                row.setdefault("TypeOfDocument", "Outgoing")
+                rows.append(row)
         if waiting:
             rows = [row for row in rows
                     if str(row.get("TrackingStatusCode")) in WAITING_STATUS_CODES]
         return rows
+
+    def archive(self, days=180, page=1, limit=100):
+        """Archived parcels of the account phone. Found in the Nova Poshta app.
+
+        Takes DateFrom and DateTo with a time, like the phone-scoped lists.
+        """
+        today = date.today()
+        return self.rows("getArchiveDocumentsByPhone", {
+            "Phone": self.client.phone,
+            "DateFrom": (today - timedelta(days=days)).strftime(DATETIME_FORMAT),
+            "DateTo": today.strftime(DATETIME_FORMAT),
+            "Page": page,
+            "Limit": limit,
+        })
+
+    def movement(self, number):
+        """The trip of one parcel, as the Nova Post app shows it.
+
+        Returns {"passed": [...], "now": [...], "future": [...]}: the stops
+        behind it, where it is, and the planned ones. Each stop has Event (a
+        code like ArrivalSenderCityDepot), EventDescription (Ukrainian text)
+        and ArrivalTime, DepartureTime or Date. The times end in "Z" but are
+        Kyiv local time. The depot fields exist and are always empty, so the
+        API does not say which depot or sorting centre a stop is.
+        """
+        found = self.rows("getDocumentsEWMovement",
+                          {"Number": number, "NewFormat": "1"})
+        stops = (found[0].get("movement") or {}) if found else {}
+        return {state: list(stops.get(state) or [])
+                for state in ("passed", "now", "future")}
+
+    def timeline(self, number, english=False):
+        """The trip of one parcel as a flat list, oldest stop first.
+
+        Each entry: state (passed, now or future), event, description and
+        time (Kyiv local, without the misleading "Z"). english=True gives the
+        description in English where a translation exists.
+        """
+        from .texts import event_text
+        entries = []
+        for state, stops in self.movement(number).items():
+            for stop in stops:
+                description = stop.get("EventDescription")
+                time_text = (stop.get("ArrivalTime") or stop.get("DepartureTime")
+                             or stop.get("Date") or "")
+                entries.append({
+                    "state": state,
+                    "event": stop.get("Event"),
+                    "description": event_text(stop.get("Event"), description)
+                    if english else description,
+                    "time": time_text.rstrip("Z") or None,
+                })
+        return entries
 
     def incoming(self, **kwargs):
         """Parcels addressed to the account phone."""
@@ -463,6 +574,34 @@ class InternetDocument(_Namespace):
         """Parcels sent from the account phone."""
         kwargs.setdefault("direction", "out")
         return self.parcels(**kwargs)
+
+
+class LoyaltyUser(_Namespace):
+    """The account owner's own lists. Found in the Nova Poshta app.
+
+    Both methods want the account phone; the client uses its own.
+    """
+
+    model = "LoyaltyUser"
+
+    def _phone(self):
+        if not self.client.phone:
+            raise ValueError("set NOVAPOSHTA_PHONE: LoyaltyUser methods need it")
+        return self.client.phone
+
+    def unclosed_documents(self, page=1, limit=1000):
+        """Every parcel not closed yet, sent or received, in one short list.
+
+        Each row is {"Barcode": number, "DataType": "Sender" or "Recipient"}.
+        """
+        return self.rows("getUnclosedDocumentsByPhone",
+                         {"Phone": self._phone(), "Page": page, "Limit": limit})
+
+    def messages(self, page=1, limit=20, language="UA"):
+        """The push notifications the app shows: delivery notices, surveys."""
+        return self.rows("getMessagesByPhone",
+                         {"Phone": self._phone(), "Page": page, "Limit": limit,
+                          "Language": language})
 
 
 class AddressGeneral(_Namespace):

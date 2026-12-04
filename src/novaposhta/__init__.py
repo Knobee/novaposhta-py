@@ -37,12 +37,17 @@ from .models import (
     KYIV_SETTLEMENT_REF,
     LVIV_CITY_REF,
     ODESA_CITY_REF,
+    CREATED_STATE_ID,
+    IN_TRANSIT_STATUS_CODES,
+    RECEIVED_STATUS_CODES,
     WAITING_STATUS_CODES,
     describe,
     is_ref,
+    status_group,
 )
+from .texts import event_text, status_text
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 __all__ = [
     "NovaPoshtaClient",
@@ -71,6 +76,12 @@ __all__ = [
     "LVIV_CITY_REF",
     "ODESA_CITY_REF",
     "KYIV_SETTLEMENT_REF",
+    "IN_TRANSIT_STATUS_CODES",
     "WAITING_STATUS_CODES",
+    "RECEIVED_STATUS_CODES",
+    "CREATED_STATE_ID",
+    "status_group",
+    "status_text",
+    "event_text",
     "__version__",
 ]

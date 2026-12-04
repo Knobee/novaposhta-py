@@ -1,6 +1,6 @@
 """Local geography over the cached settlement directory.
 
-Nova Poshta gives every settlement a coordinate — 26,773 of 26,774 rows — but
+Nova Poshta gives every settlement a coordinate (26,773 of 26,774 rows), but
 it has no reverse geocode. findNearestWarehouse takes SearchStringArray, which
 is text, not a point. So a point-to-place lookup has to run locally, and it
 can, because the whole directory already sits on disk.

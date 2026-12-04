@@ -1,8 +1,8 @@
 # Nova Poshta directories: what is in them
 
 A field reference for the five bulk directories this client caches. Written for
-applications that want the data itself — geocoding, address validation,
-location matching — and not only parcel tracking.
+applications that want the data itself (geocoding, address validation,
+location matching) and not only parcel tracking.
 
 All counts and completeness figures were measured against the live endpoint on
 **2026-08-20**. Nothing here is from memory.
@@ -67,7 +67,7 @@ parameters in the filename. Glob for them rather than build the name.
 
 ---
 
-## `Address.getSettlements` — 26,774 rows, 34 fields
+## `Address.getSettlements`: 26,774 rows, 34 fields
 
 The richest directory, and the right default. Every row is one populated place.
 
@@ -138,7 +138,7 @@ Type Refs are stable:
 563ced13-f210-11e3-8c4a-0050568002cf  село
 ```
 
-### Name uniqueness — read this before you match on names
+### Name uniqueness: read this before you match on names
 
 Measured across all 26,774 rows:
 
@@ -155,7 +155,7 @@ holds 8 settlements called `Новоселівка`. **Never match on name alone
 
 ---
 
-## `Address.getCities` — 11,134 rows, 20 fields
+## `Address.getCities`: 11,134 rows, 20 fields
 
 Despite the method name, a "city" here means **any place Nova Poshta delivers
 to**. 91.8% of the rows are villages and only 3.6% are cities.
@@ -228,7 +228,7 @@ wants the settlement Ref.
 
 ---
 
-## `Address.getStreet` — per city, 4 fields
+## `Address.getStreet`: per city, 4 fields
 
 Enumerates every street in one city. It needs a **city Ref**.
 
@@ -301,7 +301,7 @@ Ref proves a name belongs to a city. It does not locate it inside the city.
 
 ---
 
-## `Address.getWarehouses` — per city, 55 fields
+## `Address.getWarehouses`: per city, 55 fields
 
 Every branch and parcel locker in one city. It needs a **city Ref**.
 
@@ -349,7 +349,7 @@ through a power cut.
 
 ---
 
-## The region (raion) hierarchy — 630 rows
+## The region (raion) hierarchy: 630 rows
 
 There **is** an official raion directory. It sits in the `AddressGeneral`
 namespace, and it needs a **settlement**-namespace Area Ref.
@@ -364,7 +364,7 @@ Passing a `getAreas` Ref here returns `success: true` with **zero rows**, and no
 error. That is the wrong namespace, and it is silent. Use
 `getSettlementAreas`.
 
-### `AddressGeneral.getSettlementAreas` — 25 rows
+### `AddressGeneral.getSettlementAreas`: 25 rows
 
 | Field | Example |
 |---|---|
@@ -375,7 +375,7 @@ error. That is the wrong namespace, and it is silent. Use
 
 These Refs match `settlements.Area` exactly. `getAreas` Refs do not.
 
-### `AddressGeneral.getSettlementCountryRegion` — 630 rows across the 25 areas
+### `AddressGeneral.getSettlementCountryRegion`: 630 rows across the 25 areas
 
 | Field | Example |
 |---|---|
@@ -412,7 +412,7 @@ settlement Ref, and that settlement carries coordinates.
 
 ---
 
-## `Address.getAreas` — 25 rows, 4 fields
+## `Address.getAreas`: 25 rows, 4 fields
 
 | Field | Example |
 |---|---|
@@ -428,7 +428,7 @@ settlement Ref, and that settlement carries coordinates.
 
 ---
 
-## `Common.getMessageCodeText` — 4,037 rows, 4 fields
+## `Common.getMessageCodeText`: 4,037 rows, 4 fields
 
 The dictionary that turns any `errorCode` or `warningCode` into readable text.
 Fetch it once and decode locally.
@@ -497,7 +497,7 @@ absent from `getSettlements`, although Маріуполь and Мелітопол
 Do not read absence as "this place does not exist".
 
 **Some `DescriptionTranslit` values are simply wrong.** Three settlements in
-Kharkiv oblast — Бражники, Горбані, and Заїки — ship `DescriptionTranslit`
+Kharkiv oblast (Бражники, Горбані and Заїки) ship `DescriptionTranslit`
 as `"Kharkiv"` instead of their own transliteration. A Latin lookup of
 "Kharkiv" therefore returns four places. Do not trust that field alone.
 Transliterate `Description` yourself and prefer that match.

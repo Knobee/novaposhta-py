@@ -17,6 +17,8 @@ from novaposhta import (  # noqa: E402
     extract_records,
     is_ref,
     redact,
+    status_group,
+    status_text,
     stringify,
 )
 from novaposhta.credentials import read_env_file  # noqa: E402
@@ -92,6 +94,11 @@ class TestExtractRecords(unittest.TestCase):
             envelope([{"Ref": "a"}, {"Ref": "b"}], info={"totalCount": 11134}))
         self.assertEqual(len(rows), 2)
         self.assertEqual(total, 11134)
+
+    def test_info_sent_as_a_list_is_tolerated(self):
+        payload = envelope([{"Ref": "a"}])
+        payload["info"] = []
+        self.assertEqual(extract_records(payload), ([{"Ref": "a"}], 1))
 
     def test_total_falls_back_to_row_count(self):
         _rows, total = extract_records(envelope([{"Ref": "a"}]))
@@ -203,28 +210,97 @@ class TestPaging(unittest.TestCase):
 
 
 class TestParcels(unittest.TestCase):
-    """The parcel list is the only way to enumerate what is addressed to you."""
+    """Incoming and sent parcels come from two different phone-scoped lists."""
+
+    incoming_rows = [
+        {"Number": "1", "TypeOfDocument": "Incoming", "TrackingStatusCode": "7"},
+        {"Number": "2", "TypeOfDocument": "Incoming", "TrackingStatusCode": "6"},
+    ]
+    # Nova Poshta leaves TypeOfDocument out of the outgoing rows.
+    outgoing_rows = [{"Number": "3", "TrackingStatusCode": "9"}]
+
+    def _client(self, payloads):
+        opener = fake_opener([envelope([{"result": rows}]) for rows in payloads])
+        return NovaPoshtaClient(api_key="x", opener=opener), opener
+
+    def test_incoming_asks_only_the_incoming_list(self):
+        client, opener = self._client([self.incoming_rows])
+        rows = client.internet_document.incoming()
+        self.assertEqual([row["Number"] for row in rows], ["1", "2"])
+        self.assertEqual([body["calledMethod"] for body in opener.sent],
+                         ["getIncomingDocumentsByPhone"])
+
+    def test_outgoing_asks_the_outgoing_list_and_labels_its_rows(self):
+        client, opener = self._client([self.outgoing_rows])
+        rows = client.internet_document.outgoing()
+        self.assertEqual([(row["Number"], row["TypeOfDocument"]) for row in rows],
+                         [("3", "Outgoing")])
+        self.assertEqual([body["calledMethod"] for body in opener.sent],
+                         ["getOutgoingDocumentsByPhone"])
+
+    def test_both_directions_merge_and_waiting_keeps_seven_and_eight(self):
+        client, _ = self._client([self.incoming_rows, self.outgoing_rows])
+        rows = client.internet_document.parcels()
+        self.assertEqual([row["Number"] for row in rows], ["1", "2", "3"])
+        client, _ = self._client([self.incoming_rows, self.outgoing_rows])
+        rows = client.internet_document.parcels(waiting=True)
+        self.assertEqual([row["Number"] for row in rows], ["1"])
+
+
+class TestTimeline(unittest.TestCase):
+    movement = {"number": "1", "movement": {
+        "passed": [{"Event": "ArrivalSenderPostomat",
+                    "EventDescription": "Прийняли у поштоматі 12345",
+                    "ArrivalTime": "2026-12-03T13:53:52Z"}],
+        "now": [{"Event": "ArrivalDestinationDepot",
+                 "EventDescription": "Прибула в депо",
+                 "ArrivalTime": "2026-12-04T06:48:22Z"}],
+        "future": [{"Event": "InCityRecipientPlanFuture",
+                    "EventDescription": "Прибуде до відділення",
+                    "ArrivalTime": "2026-12-05T12:00:00Z"}],
+    }}
 
     def _client(self):
-        rows = [
-            {"Number": "1", "TypeOfDocument": "Incoming", "TrackingStatusCode": "7"},
-            {"Number": "2", "TypeOfDocument": "Incoming", "TrackingStatusCode": "6"},
-            {"Number": "3", "TypeOfDocument": "Outgoing", "TrackingStatusCode": "9"},
-        ]
-        return NovaPoshtaClient(
-            api_key="x", opener=fake_opener([envelope([{"result": rows}])]))
+        opener = fake_opener([envelope([self.movement])])
+        return NovaPoshtaClient(api_key="x", opener=opener), opener
 
-    def test_incoming_filters_by_type(self):
-        rows = self._client().internet_document.incoming()
-        self.assertEqual([row["Number"] for row in rows], ["1", "2"])
+    def test_timeline_is_flat_oldest_first_without_the_false_utc_marker(self):
+        client, opener = self._client()
+        entries = client.internet_document.timeline("1")
+        self.assertEqual(opener.sent[0]["methodProperties"],
+                         {"Number": "1", "NewFormat": "1"})
+        self.assertEqual([entry["state"] for entry in entries],
+                         ["passed", "now", "future"])
+        self.assertEqual(entries[0]["time"], "2026-12-03T13:53:52")
+        self.assertEqual(entries[1]["description"], "Прибула в депо")
 
-    def test_outgoing_filters_by_type(self):
-        rows = self._client().internet_document.outgoing()
-        self.assertEqual([row["Number"] for row in rows], ["3"])
+    def test_timeline_in_english(self):
+        client, _ = self._client()
+        entries = client.internet_document.timeline("1", english=True)
+        self.assertEqual([entry["description"] for entry in entries], [
+            "Accepted at parcel locker 12345",
+            "Arrived at the depot",
+            "Will arrive at the branch",
+        ])
 
-    def test_waiting_keeps_only_status_seven_and_eight(self):
-        rows = self._client().internet_document.parcels(waiting=True)
-        self.assertEqual([row["Number"] for row in rows], ["1"])
+
+class TestStatusGroups(unittest.TestCase):
+    def test_groups_and_english(self):
+        self.assertEqual([status_group(code) for code in ("1", 6, "7", "9", "102")],
+                         ["in_transit", "in_transit", "waiting", "received", None])
+        self.assertEqual(status_text("8", "Прибув"), "Arrived at the parcel locker")
+        self.assertEqual(status_text("999", "Невідомий"), "Невідомий")
+
+
+class TestLoyaltyUser(unittest.TestCase):
+    def test_the_account_phone_is_sent_and_required(self):
+        opener = fake_opener([envelope([{"Barcode": "1", "DataType": "Sender"}])])
+        client = NovaPoshtaClient(api_key="x", phone="380971234567", opener=opener)
+        rows = client.loyalty_user.unclosed_documents()
+        self.assertEqual(rows[0]["DataType"], "Sender")
+        self.assertEqual(opener.sent[0]["methodProperties"]["Phone"], "380971234567")
+        with self.assertRaises(ValueError):
+            NovaPoshtaClient(api_key="x", phone="").loyalty_user.messages()
 
 
 class TestTracking(unittest.TestCase):
