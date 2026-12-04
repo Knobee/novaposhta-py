@@ -347,6 +347,22 @@ class TestSending(unittest.TestCase):
         self.assertEqual(opener.sent[-1]["methodProperties"]["ContactRecipient"], "new-contact")
 
 
+class TestPackaging(unittest.TestCase):
+    def test_the_seat_takes_the_packaging_size_in_centimetres(self):
+        from novaposhta import PACKAGING
+        opener = fake_opener([envelope([
+            {"Ref": "other", "Description": "Something else"},
+            {"Ref": "flat-box", "Description": PACKAGING["box_0_5_flat"],
+             "Length": "240.0", "Width": "170.0", "Height": "49.0"},
+        ])])
+        client = NovaPoshtaClient(api_key="x", opener=opener)
+        seat = client.internet_document._packed_seat("box_0_5_flat", "0.5")
+        self.assertEqual(seat, {
+            "weight": "0.5", "volumetricLength": "24", "volumetricWidth": "17",
+            "volumetricHeight": "4.9", "volumetricVolume": "0.0020",
+            "packRef": "flat-box"})
+
+
 class TestStatusGroups(unittest.TestCase):
     def test_groups_and_english(self):
         self.assertEqual([status_group(code) for code in ("1", 6, "7", "9", "102")],

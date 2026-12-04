@@ -29,6 +29,23 @@ RECEIVED_STATUS_CODES = ("9", "10", "11", "106")
 # getDocumentList StateId of a waybill created but not handed over yet.
 CREATED_STATE_ID = "1"
 
+# Packaging Nova Poshta can put a parcel in at a branch, by short name: their
+# name in Common.getPackList, spelled exactly as they do (the C of C/13 is
+# Cyrillic). The same names as the Home Assistant integration's send form.
+PACKAGING = {
+    "envelope_small": "Конверт з ПБ плівкою С/13 (150х215) мм",
+    "envelope_medium": "Конверт з ПБ плівкою D/14 (180х265) мм",
+    "box_0_5_flat": "Коробка (0,5 кг) пласка з наповнювачем",
+    "box_0_5": "Коробка (0,5кг) стандартна з наповнювачем",
+    "box_1": "Коробка (1 кг) стандартна з наповнювачем",
+    "box_2": "Коробка (2 кг) з наповнювачем",
+    "box_5": "Коробка (5 кг) з наповнювачем",
+    "box_10": "Коробка (10 кг) з наповнювачем",
+    "locker_box_small": "Коробка для поштомату (мала)",
+    "locker_box_medium": "Коробка для поштомату (середня)",
+    "locker_box_large": "Коробка для поштомату (велика)",
+}
+
 MAX_TRACKED_DOCUMENTS = 100
 REF_PATTERN = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}"
                          r"-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
@@ -567,14 +584,15 @@ class InternetDocument(_Namespace):
 
     def waybill(self, city_sender, branch_sender, city_recipient, branch_recipient,
                 recipient_name, recipient_phone, weight, cost, description,
-                payer="Sender", cargo_type="Parcel", seats=1):
+                payer="Sender", cargo_type="Parcel", seats=1, packaging=None):
         """Build the InternetDocument.save body for a branch to branch parcel.
 
         Branches and parcel lockers are given by number in a city Ref. Looks
         up your sender profile and contact, and a saved recipient contact with
         that phone. Read-only: returns (body, new_contact), where new_contact
         holds what send() must save first when no such contact exists yet.
-        Tested on a private person's account; see the README.
+        packaging, a key of PACKAGING, has Nova Poshta pack the parcel at the
+        branch. Tested on a private person's account; see the README.
         """
         sender = self.client.rows("Counterparty", "getCounterparties",
                                   {"CounterpartyProperty": "Sender", "Page": "1"})[0]["Ref"]
@@ -608,7 +626,32 @@ class InternetDocument(_Namespace):
             "ContactRecipient": existing[0]["Ref"] if existing else None,
             "RecipientsPhone": phone_digits,
         }
+        if packaging:
+            body["OptionsSeat"] = [self._packed_seat(packaging, weight)]
         return body, new_contact
+
+    def _packed_seat(self, packaging, weight):
+        """One seat in Nova Poshta's packaging, sized as the packaging itself.
+
+        Packing needs the seat's size, and Nova Poshta uses the packaging's
+        own size anyway, so nobody has to measure.
+        """
+        name = PACKAGING[packaging]
+        found = [row for row in self.client.rows("Common", "getPackList", {})
+                 if row.get("Description") == name]
+        if not found:
+            raise ValueError("Nova Poshta no longer offers %s" % name)
+        # getPackList gives millimetres, a seat wants centimetres; envelopes are flat
+        length, width, height = (max(float(found[0].get(key) or 0) / 10, 1)
+                                 for key in ("Length", "Width", "Height"))
+        return {
+            "weight": str(weight),
+            "volumetricLength": "%g" % length,
+            "volumetricWidth": "%g" % width,
+            "volumetricHeight": "%g" % height,
+            "volumetricVolume": "%.4f" % (length * width * height / 1_000_000),
+            "packRef": found[0]["Ref"],
+        }
 
     def _branch_ref(self, city_ref, number):
         # The address Refs in the parcel lists are another kind; save refuses them

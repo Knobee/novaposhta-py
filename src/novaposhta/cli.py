@@ -10,7 +10,7 @@ from .cache import DEFAULT_TTL_SECONDS
 from .client import NovaPoshtaClient
 from .credentials import DEFAULT_ENV_PATHS
 from .errors import ApiError, ConfigError, NetworkError
-from .models import describe
+from .models import PACKAGING, describe
 from .texts import status_text
 
 TTN_LENGTH = 14
@@ -166,11 +166,13 @@ def command_send(args):
     body, new_contact = client.internet_document.waybill(
         ends[0][0], ends[0][2], ends[1][0], ends[1][2],
         args.name, args.phone, args.weight, args.cost, args.description,
-        payer=args.payer)
+        payer=args.payer, packaging=args.packaging)
     print("From  %s, branch or locker %s" % (ends[0][1], ends[0][2]))
     print("To    %s, branch or locker %s: %s" % (ends[1][1], ends[1][2], args.name))
     print("      %s kg, declared %s UAH, %s pays, \"%s\""
           % (args.weight, args.cost, args.payer, args.description))
+    if args.packaging:
+        print("      packed by Nova Poshta at the branch: %s" % PACKAGING[args.packaging])
     if new_contact:
         print("      the recipient becomes a new saved contact")
     if not args.yes_create:
@@ -440,6 +442,8 @@ def build_parser():
     send.add_argument("--cost", required=True, help="declared value, UAH")
     send.add_argument("--description", required=True)
     send.add_argument("--payer", choices=("Sender", "Recipient"), default="Sender")
+    send.add_argument("--packaging", choices=sorted(PACKAGING),
+                      help="have Nova Poshta pack it at the branch, for a fee")
     send.add_argument("--yes-create", action="store_true",
                       help="really create the waybill")
     send.set_defaults(handler=command_send)

@@ -79,6 +79,7 @@ np timeline 20450000000000 --english     # the trip, stop by stop
 np send --from Харків 17 --to Київ 222 --name "Шевченко Тарас" \
         --phone 380XXXXXXXXX --weight 0.5 --cost 200 --description Books
                               # dry run; add --yes-create to make the waybill
+np send ... --packaging box_1  # Nova Poshta packs it at the branch, for a fee
 np cancel 20450000000000      # delete a waybill not handed over yet
 
 np cities Харків
@@ -469,6 +470,16 @@ client.internet_document.cancel(created["IntDocNumber"])     # deletes it
 
 `waybill()` reuses a saved recipient contact with the same phone; otherwise
 `send()` saves one first. `cancel()` does not remove that contact.
+
+`packaging=` (or `--packaging`) has Nova Poshta pack the parcel at the branch,
+in one of the envelopes or boxes in `PACKAGING`: `envelope_small`,
+`envelope_medium`, `box_0_5_flat`, `box_0_5`, `box_1`, `box_2`, `box_5`,
+`box_10`, and the parcel locker boxes `locker_box_small`, `locker_box_medium`
+and `locker_box_large`. The parcel becomes one seat (`OptionsSeat`) with the
+packaging's `packRef`, sized as the packaging itself; Nova Poshta refuses a
+packed seat without a size. Tested on a waybill on 2026-12-04: a flat 0.5 kg
+box with filler added 15 UAH. Bigger boxes add more, partly because they weigh
+more for pricing.
 
 ### The same, step by step: a tested example
 
