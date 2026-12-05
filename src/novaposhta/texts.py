@@ -51,6 +51,13 @@ _EVENT = re.compile(
 )
 # The two ends of the trip: handed over by the sender, ready for the recipient
 _HANDOVER = re.compile(r"Arrival(Sender|Recipient)(Warehouse|Postomat)")
+# Stops between the two cities: OnTheWayArrival, OnTheWayDepartureFuture
+_ON_THE_WAY = re.compile(r"OnTheWay(Arrival|Departure)(Future)?")
+_ON_THE_WAY_PLACES = (
+    ("сортувальн", "the sorting centre"),
+    ("адресн", "the delivery depot"),
+    ("депо", "the depot"),
+)
 _PLACES = {
     "Warehouse": "the branch",
     "Depot": "the depot",
@@ -87,6 +94,14 @@ def event_text(event: str | None, fallback: str | None) -> str | None:
         place = "the parcel locker" if "поштомат" in (fallback or "") else "the branch"
         verb = "Will leave" if event.endswith("Future") else "Left"
         return f"{verb} {place}"
+    if match := _ON_THE_WAY.fullmatch(event):
+        # A stop on the way between cities; only the text says at what
+        place = next(
+            (p for word, p in _ON_THE_WAY_PLACES if word in (fallback or "")), None
+        )
+        if place is None:
+            return fallback
+        return f"{_VERBS[(match[1], match[2])]} {place}"
     if match := _HANDOVER.fullmatch(event):
         # The API puts the number of the branch or parcel locker in its text
         verb = "Accepted" if match[1] == "Sender" else "Arrived"
